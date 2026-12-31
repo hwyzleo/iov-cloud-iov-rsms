@@ -148,20 +148,20 @@ pipeline {
                 sh '''
                     set -eu
                     echo '============================== 环境检查 =============================='
-                    echo "ACTION=${ACTION} PROJECT_NAME=${PROJECT_NAME} BUILD_NUMBER=${BUILD_NUMBER}"
+                    echo "ACTION=${ACTION:-DEPLOY} PROJECT_NAME=${PROJECT_NAME} BUILD_NUMBER=${BUILD_NUMBER}"
                     echo "IMAGE_NAME=${IMAGE_NAME}"
-                    echo "APP_MEMORY_LIMIT=${APP_MEMORY_LIMIT} (memory-swap=${APP_MEMORY_SWAP})"
+                    echo "APP_MEMORY_LIMIT=${APP_MEMORY_LIMIT:-512m} (memory-swap=${APP_MEMORY_SWAP:-512m})"
 
-                    if ! printf '%s' "${SIM_PORT}" | grep -Eq '^[0-9]+$' || [ "${SIM_PORT}" -lt 1 ] || [ "${SIM_PORT}" -gt 65535 ]; then
-                        echo "非法 SIM_PORT=${SIM_PORT}"; exit 1
+                    if ! printf '%s' "${SIM_PORT:-13296}" | grep -Eq '^[0-9]+$' || [ "${SIM_PORT:-13296}" -lt 1 ] || [ "${SIM_PORT:-13296}" -gt 65535 ]; then
+                        echo "非法 SIM_PORT=${SIM_PORT:-13296}"; exit 1
                     fi
-                    if ! printf '%s' "${SIM_HTTP_PORT}" | grep -Eq '^[0-9]+$' || [ "${SIM_HTTP_PORT}" -lt 1 ] || [ "${SIM_HTTP_PORT}" -gt 65535 ]; then
-                        echo "非法 SIM_HTTP_PORT=${SIM_HTTP_PORT}"; exit 1
+                    if ! printf '%s' "${SIM_HTTP_PORT:-18089}" | grep -Eq '^[0-9]+$' || [ "${SIM_HTTP_PORT:-18089}" -lt 1 ] || [ "${SIM_HTTP_PORT:-18089}" -gt 65535 ]; then
+                        echo "非法 SIM_HTTP_PORT=${SIM_HTTP_PORT:-18089}"; exit 1
                     fi
-                    if ! printf '%s' "${APP_MEMORY_LIMIT}" | grep -Eq '^[0-9]+[mMgG]$'; then
-                        echo "非法 APP_MEMORY_LIMIT=${APP_MEMORY_LIMIT}"; exit 1
+                    if ! printf '%s' "${APP_MEMORY_LIMIT:-512m}" | grep -Eq '^[0-9]+[mMgG]$'; then
+                        echo "非法 APP_MEMORY_LIMIT=${APP_MEMORY_LIMIT:-512m}"; exit 1
                     fi
-                    if [ "${ACTION}" = "DEPLOY" ]; then
+                    if [ "${ACTION:-DEPLOY}" = "DEPLOY" ]; then
                         test -f "${MAVEN_SETTINGS}"
                         test -f "/var/jenkins_home/apache-maven-3.6.3-bin.tar.gz"
                         test -f "Jenkinsfile-simulator"
@@ -247,7 +247,7 @@ pipeline {
                         test -f "${WORKSPACE}/settings.xml"
 
                         noCacheArg=""
-                        if [ "${DOCKER_NO_CACHE}" = "true" ]; then noCacheArg="--no-cache"; fi
+                        if [ "${DOCKER_NO_CACHE:-false}" = "true" ]; then noCacheArg="--no-cache"; fi
                         docker build \
                             --network openiov-management \
                             ${noCacheArg} \
@@ -295,28 +295,28 @@ pipeline {
                                 if [ "$1" = "true" ]; then rm -rf /mnt/openiov/rsms-sim/data; fi
                                 mkdir -p /mnt/openiov/rsms-sim/data
                                 chmod 0777 /mnt/openiov/rsms-sim/data
-                            ' sh "${RESET_DATA}"
+                            ' sh "${RESET_DATA:-false}"
 
                         ENV_FILE="$(mktemp /tmp/rsms-sim-env.XXXXXX)"
                         chmod 600 "${ENV_FILE}"
                         cleanup_env() { rm -f "${ENV_FILE}"; }
                         {
                             printf 'RSMS_SIM_TCP_HOST=0.0.0.0\n'
-                            printf 'RSMS_SIM_TCP_PORT=%s\n' "${SIM_PORT}"
+                            printf 'RSMS_SIM_TCP_PORT=%s\n' "${SIM_PORT:-13296}"
                             printf 'RSMS_SIM_HTTP_HOST=0.0.0.0\n'
                             printf 'RSMS_SIM_HTTP_PORT=18089\n'
-                            printf 'RSMS_SIM_PROTOCOL_VERSION=%s\n' "${PROTOCOL_VERSION}"
-                            printf 'RSMS_SIM_EXPECTED_UNIQUE_CODES=%s\n' "${EXPECTED_UNIQUE_CODES}"
-                            printf 'RSMS_SIM_EXPECTED_USERNAME=%s\n' "${EXPECTED_USERNAME}"
-                            printf 'RSMS_SIM_EXPECTED_PASSWORD=%s\n' "${EXPECTED_PASSWORD}"
-                            printf 'RSMS_SIM_RESPONSE_POLICY=%s\n' "${ANSWER_POLICY}"
-                            printf 'RSMS_SIM_RESPONSE_DELAY_MS=%s\n' "${RESPONSE_DELAY_MS}"
-                            printf 'RSMS_SIM_RATE_LIMIT_MAX=%s\n' "${RATE_LIMIT_MAX}"
-                            printf 'RSMS_SIM_RATE_LIMIT_WINDOW_MS=%s\n' "${RATE_LIMIT_WINDOW_MS}"
-                            printf 'RSMS_SIM_INVALID_FRAME_ACTION=%s\n' "${INVALID_FRAME_ACTION}"
-                            printf 'RSMS_SIM_PERSISTENCE_ENABLED=%s\n' "${PERSISTENCE_ENABLED}"
-                            printf 'RSMS_SIM_RETENTION_DAYS=%s\n' "${RETENTION_DAYS}"
-                            printf 'RSMS_SIM_API_TOKEN=%s\n' "${API_TOKEN}"
+                            printf 'RSMS_SIM_PROTOCOL_VERSION=%s\n' "${PROTOCOL_VERSION:-2025}"
+                            printf 'RSMS_SIM_EXPECTED_UNIQUE_CODES=%s\n' "${EXPECTED_UNIQUE_CODES:-}"
+                            printf 'RSMS_SIM_EXPECTED_USERNAME=%s\n' "${EXPECTED_USERNAME:-}"
+                            printf 'RSMS_SIM_EXPECTED_PASSWORD=%s\n' "${EXPECTED_PASSWORD:-}"
+                            printf 'RSMS_SIM_RESPONSE_POLICY=%s\n' "${ANSWER_POLICY:-SUCCESS}"
+                            printf 'RSMS_SIM_RESPONSE_DELAY_MS=%s\n' "${RESPONSE_DELAY_MS:-0}"
+                            printf 'RSMS_SIM_RATE_LIMIT_MAX=%s\n' "${RATE_LIMIT_MAX:-0}"
+                            printf 'RSMS_SIM_RATE_LIMIT_WINDOW_MS=%s\n' "${RATE_LIMIT_WINDOW_MS:-1000}"
+                            printf 'RSMS_SIM_INVALID_FRAME_ACTION=%s\n' "${INVALID_FRAME_ACTION:-IGNORE}"
+                            printf 'RSMS_SIM_PERSISTENCE_ENABLED=%s\n' "${PERSISTENCE_ENABLED:-true}"
+                            printf 'RSMS_SIM_RETENTION_DAYS=%s\n' "${RETENTION_DAYS:-30}"
+                            printf 'RSMS_SIM_API_TOKEN=%s\n' "${API_TOKEN:-}"
                             printf 'RSMS_SIM_DB_URL=jdbc:h2:file:/app/data/rsms-sim;MODE=MySQL;AUTO_SERVER=TRUE\n'
                             printf 'RSMS_SIM_DB_DRIVER=org.h2.Driver\n'
                             printf 'RSMS_SIM_DB_USER=sa\n'
@@ -347,11 +347,11 @@ pipeline {
                             --name iov-rsms-simulator \
                             --network openiov-management \
                             --restart unless-stopped \
-                            --memory "${APP_MEMORY_LIMIT}" \
-                            --memory-swap "${APP_MEMORY_SWAP}" \
+                            --memory "${APP_MEMORY_LIMIT:-512m}" \
+                            --memory-swap "${APP_MEMORY_SWAP:-512m}" \
                             --env-file "${ENV_FILE}" \
                             -v "${DATA_DIR}:/app/data" \
-                            -p "127.0.0.1:${SIM_HTTP_PORT}:18089" \
+                            -p "127.0.0.1:${SIM_HTTP_PORT:-18089}:18089" \
                             "${IMAGE_NAME}"; then
                             echo '新模拟器容器创建失败。'
                             rollback
@@ -375,7 +375,7 @@ pipeline {
                             HEALTH="$(docker inspect iov-rsms-simulator --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}')"
                             echo "第 ${count} 次检查：health=${HEALTH}"
                             if [ "${HEALTH}" = "healthy" ]; then
-                                if docker exec iov-rsms-simulator curl -fsS -H "X-Simulator-Token: ${API_TOKEN}" "http://127.0.0.1:18089/api/rsms-sim/v1/stats" >/dev/null; then
+                                if docker exec iov-rsms-simulator curl -fsS -H "X-Simulator-Token: ${API_TOKEN:-}" "http://127.0.0.1:18089/api/rsms-sim/v1/stats" >/dev/null; then
                                     SUCCESS=1
                                     break
                                 fi
@@ -399,7 +399,7 @@ pipeline {
                         fi
                         HTTP_BIND="$(docker port iov-rsms-simulator 18089 2>/dev/null || true)"
                         echo "HTTP 端口绑定：${HTTP_BIND}"
-                        if ! printf '%s' "${HTTP_BIND}" | grep -q "127.0.0.1:${SIM_HTTP_PORT}"; then
+                        if ! printf '%s' "${HTTP_BIND}" | grep -q "127.0.0.1:${SIM_HTTP_PORT:-18089}"; then
                             echo '错误：HTTP 端口未仅绑定 127.0.0.1'; rollback
                         fi
                         if [ "${ROLLBACK_AVAILABLE}" -eq 1 ]; then
