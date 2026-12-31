@@ -81,3 +81,13 @@ printf '\x24\x24\x05\xfe...' | nc 127.0.0.1 13296
 - 连接建立后建议先执行 `SET NAMES utf8mb4;`；写入后可用 `HEX(col)` 校验（正常中文如“国”= `E59BBD`，双重编码会出现 `C3A5...` 特征）。
 - E2E 夹具仅用于测试验证；生产宿主不常驻模拟器容器/数据，需要复验时按本 README 重新启动，验证结束清理容器、H2 数据与测试夹具，保留代码模块。
 - 模拟器查询 API 返回/落库统一 UTF-8；管理 API 写入中文由 IOV-RSMS JDBC(UTF-8)+Jackson(UTF-8) 链路处理，已验证正常。
+
+## Jenkins 独立发布任务（IOV-RSMS-DSN-CR-003 §8）
+- 任务名：`iov-cloud-iov-rsms-simulator`（独立于生产 `iov-cloud-iov-rsms`，**手动触发**，无自动触发器）。
+- 流水线：仓库根 `Jenkinsfile-simulator`；镜像：`iov-rsms-simulator/Dockerfile`（多阶段构建，基础镜像 `eclipse-temurin:17-jdk/jre`，JVM 参数/时区与 `ServiceDockerfile` 一致，含 `/api/rsms-sim/v1/stats` healthcheck，`/app/data` 数据卷）。
+- 参数：`ACTION`（`DEPLOY` 默认 / `STOP_CLEAN`）、`SIM_PORT`（默认 13296，仅容器内网，不映射宿主机）、`SIM_HTTP_PORT`（默认 18089，仅绑定宿主机 `127.0.0.1`）、`PROTOCOL_VERSION`（2025/2016）、`EXPECTED_UNIQUE_CODES`、`EXPECTED_USERNAME`、`EXPECTED_PASSWORD`（masked）、`ANSWER_POLICY`、`RESPONSE_DELAY_MS`、`RATE_LIMIT_MAX`、`RATE_LIMIT_WINDOW_MS`、`INVALID_FRAME_ACTION`、`PERSISTENCE_ENABLED`、`RETENTION_DAYS`、`API_TOKEN`（masked）、`RESET_DATA`、`DOCKER_NO_CACHE`、`APP_MEMORY_LIMIT`（默认 512m）。
+- 部署行为：构建/测试 `iov-rsms-simulator` 模块 → 推送 TCR `ccr.ccs.tencentyun.com/openiov/iov-rsms-simulator:${BUILD_NUMBER}` 与 `:latest` → 停止旧容器 → 启动 `iov-rsms-simulator`（`openiov-management` 网络、`--restart unless-stopped`、`--memory` 上限、数据卷 `/mnt/datadisk0/openiov/rsms-sim/data:/app/data`、HTTP `127.0.0.1:${SIM_HTTP_PORT}:18089`、无 13296 宿主机映射）→ 等待 Docker healthcheck + 容器内 stats 校验 → 失败自动回滚旧容器并输出最后 200 行日志。
+- 清理：手动触发任务并选择 `ACTION=STOP_CLEAN`，会停止/删除 `iov-rsms-simulator`（及回滚残留）、清理 `/mnt/datadisk0/openiov/rsms-sim`（含 H2 数据），并校验容器/端口已释放；验证结束建议执行一次，避免测试设施常驻。
+- 首次创建任务：Jenkins 新建 Pipeline 任务 `iov-cloud-iov-rsms-simulator`，SCM 指向本仓库 `main`，Script Path=`Jenkinsfile-simulator`（`Jenkinsfile-simulator` 内含全部参数定义；也可由 CI 管理员通过 Jenkins API 按 `Jenkinsfile-simulator` 创建）。凭据 `tencent-tcr` 复用现有 TCR 推送凭据。
+- 访问方式：仅内网容器 DNS `iov-rsms-simulator:${SIM_PORT}` 供 IOV-RSMS 连接；查询 API 仅宿主机回环 `http://127.0.0.1:${SIM_HTTP_PORT}/api/rsms-sim/v1/*`（带 `X-Simulator-Token`）。
+- 使用 UTF-8 写入测试数据（见上节），验证结束清理数据与容器；不修改生产 `iov-cloud-iov-rsms` 流水线。
