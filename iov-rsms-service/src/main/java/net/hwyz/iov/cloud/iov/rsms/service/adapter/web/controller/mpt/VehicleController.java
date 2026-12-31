@@ -113,7 +113,7 @@ public class VehicleController {
     @RequiresPermissions("iov:rsms:vehicle:query")
     @GetMapping("/{vin}/latest-state")
     public ApiResponse<Map<String, Object>> latestState(@PathVariable("vin") String vin) {
-        return ApiResponse.ok(vehicleAppService.latestState(vin));
+        return ApiResponse.ok(RsmsWebAssembler.idMap(vehicleAppService.latestState(vin)));
     }
 
     @RequiresPermissions("iov:rsms:vehicle:query")
@@ -122,9 +122,9 @@ public class VehicleController {
             @PathVariable("vin") String vin,
             @RequestParam(value = "startTime", required = false) String startTime,
             @RequestParam(value = "endTime", required = false) String endTime) {
-        return ApiResponse.ok(vehicleAppService.trajectory(vin,
+        return ApiResponse.ok(RsmsWebAssembler.idMapList(vehicleAppService.trajectory(vin,
                 RequestParseSupport.parseInstant(startTime, "startTime"),
-                RequestParseSupport.parseInstant(endTime, "endTime")));
+                RequestParseSupport.parseInstant(endTime, "endTime"))));
     }
 
     @RequiresPermissions("iov:rsms:vehicle:query")
@@ -133,9 +133,9 @@ public class VehicleController {
             @PathVariable("vin") String vin,
             @RequestParam(value = "startTime", required = false) String startTime,
             @RequestParam(value = "endTime", required = false) String endTime) {
-        return ApiResponse.ok(vehicleAppService.energy(vin,
+        return ApiResponse.ok(RsmsWebAssembler.idMapList(vehicleAppService.energy(vin,
                 RequestParseSupport.parseInstant(startTime, "startTime"),
-                RequestParseSupport.parseInstant(endTime, "endTime")));
+                RequestParseSupport.parseInstant(endTime, "endTime"))));
     }
 
     /** P0 车辆下行命令：按 GB/T 32960 附录B/7.6 生成真实下行帧并经 Kafka iov.rsms.downlink 下发。 */

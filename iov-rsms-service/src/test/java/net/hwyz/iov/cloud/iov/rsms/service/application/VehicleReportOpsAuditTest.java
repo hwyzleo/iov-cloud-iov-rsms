@@ -341,7 +341,7 @@ class VehicleReportOpsAuditTest {
         assertEquals(true, view.get("rawVsDerivedMarked"));
         assertTrue(((List<?>) view.get("deliveryRecords")).size() == 1);
         Map<?, ?> deliveryView = (Map<?, ?>) ((List<?>) view.get("deliveryRecords")).get(0);
-        assertEquals(client1.getId(), ((Number) deliveryView.get("clientPlatformId")).longValue());
+        assertEquals(String.valueOf(client1.getId()), deliveryView.get("clientPlatformId"));
         assertEquals("T1", deliveryView.get("uniqueCode"));
         assertEquals("SRV1", deliveryView.get("serverPlatformCode"));
         assertEquals(RsmsErrorCode.NOT_FOUND, assertThrows(RsmsException.class,
@@ -382,7 +382,7 @@ class VehicleReportOpsAuditTest {
         List<?> alarmDeliveries = (List<?>) detailView.get("deliveries");
         assertEquals(1, alarmDeliveries.size());
         Map<?, ?> alarmDelivery = (Map<?, ?>) alarmDeliveries.get(0);
-        assertEquals(client1.getId(), ((Number) alarmDelivery.get("clientPlatformId")).longValue());
+        assertEquals(String.valueOf(client1.getId()), alarmDelivery.get("clientPlatformId"));
         assertEquals("SRV1", alarmDelivery.get("serverPlatformCode"));
         assertEquals("T1", alarmDelivery.get("uniqueCode"));
         assertEquals(RsmsErrorCode.NOT_FOUND, assertThrows(RsmsException.class,

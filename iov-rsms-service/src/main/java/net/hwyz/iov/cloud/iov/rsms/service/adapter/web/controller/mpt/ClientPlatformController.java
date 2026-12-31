@@ -78,7 +78,7 @@ public class ClientPlatformController {
     @DeleteMapping("/{id}")
     public ApiResponse<Map<String, Object>> delete(@PathVariable("id") Long id) {
         service.delete(id, OperatorResolver.currentOperator());
-        return ApiResponse.ok(Map.of("deleted", true, "id", id));
+        return ApiResponse.ok(Map.of("deleted", true, "id", RsmsWebAssembler.id(id)));
     }
 
     @RequiresPermissions("iov:rsms:clientPlatform:test")
@@ -129,7 +129,7 @@ public class ClientPlatformController {
     public ApiResponse<Map<String, Object>> deleteAccount(@PathVariable("id") Long id,
                                                           @PathVariable("accountId") Long accountId) {
         service.deleteAccount(id, accountId, OperatorResolver.currentOperator());
-        return ApiResponse.ok(Map.of("deleted", true, "id", accountId));
+        return ApiResponse.ok(Map.of("deleted", true, "id", RsmsWebAssembler.id(accountId)));
     }
 
     @RequiresPermissions("iov:rsms:clientPlatform:query")

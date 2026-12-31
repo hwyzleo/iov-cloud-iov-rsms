@@ -4,6 +4,20 @@
 `{ code, message, data, traceId, timestamp }`；错误码 `610xxx`；分页 `data` 为 `PageView`
 `{ total, pageNum, pageSize, records }`；时间 UTC ISO-8601。
 
+> **Long 型 ID 统一字符串约定**：管理 API（`/api/mpt/rsms/v1/**`）响应中所有 Long 型 ID 一律输出为 JSON string
+> （如 19 位雪花 ID `"2138628737221005313"`），包括单值 `id`、`serverPlatformId`、`clientPlatformId`、
+> `targetId`、`targetIds`、`clientPlatformIds`、`vehicleId`、`messageId`、`messageIds`、`sourceMessageId`、
+> `triggeredByMessageId`、`lastMessageId`、`resendTaskId`、`taskId`、`deliveryId`、`relatedMessageIds`、
+> `alarmEventId`、`reportId`、`alarmId`、`objectId`、`commandId`，以及列表/分页/详情/导出/options/status
+> 与模拟器代理 `frames`/`export` 中的 `id`；数组/集合中的 ID 逐项字符串化。前端请始终按字符串使用 ID，
+> 不要用 JS Number 解析或回传；路径参数直接使用字符串 ID 即可（服务端正确绑定为 Long）。
+> 普通数值字段不受影响、仍为 JSON number：`PageView.total`、`totalReceived` 等统计计数、`port`、
+> `rowVersion`、`accountCount`、`connectionCount`、`delayMs`、`rateLimitMaxPerWindow`、`rateLimitWindowMs`、
+> `retentionDays`、`timestamp`（`ApiResponse` 毫秒时间）等；`Integer`/`Short`/`BigDecimal`/`Double`
+> 与时间 ISO 字符串保持原类型。
+>
+> 示例：`{"code":"000000","data":{"id":"2138628737221005313","port":32960,"connectionCount":2,"rowVersion":1,"total":11}}`。
+
 > 语义（CR-001 修订 + CR-002）：**服务端平台** = 国标/地标/企标监管平台配置（数据接收方）；
 > **客户端平台** = 企业侧接入客户端实例（数据发送方），每个实例绑定一个 `server_platform_code`，
 > 拥有 `unique_code`、账号、登录历史、会话状态与命令。车辆目标关联改为客户端平台实例 numeric id。
@@ -57,7 +71,7 @@
 | GET | `/vehicles` | `iov:rsms:vehicle:list` | 分页过滤同 V1 |
 | GET | `/vehicles/{vin}` | `iov:rsms:vehicle:query` | 详情：基础/准入/`session`/`targets`（新客户端平台字段）/`targetIds`/`clientPlatformIds`/`history` |
 | GET | `/vehicles/{vin}/history` | `iov:rsms:vehicle:query` | 准入/目标关联历史快照 |
-| POST | `/vehicles` | `iov:rsms:vehicle:add` | body 支持 `clientPlatformIds`（数字数组，客户端平台实例 id）并兼容 `targetIds` 别名 |
+| POST | `/vehicles` | `iov:rsms:vehicle:add` | body 支持 `clientPlatformIds`（客户端平台实例 id 数组，兼容数字或字符串，响应统一为字符串数组）并兼容 `targetIds` 别名 |
 | PUT | `/vehicles/{vin}` | `iov:rsms:vehicle:edit` | 维护准入/目标关联/协议版本/生效时间（乐观锁/历史保留） |
 | GET | `/vehicles/export` | `iov:rsms:vehicle:export` | 过滤导出 JSON（审计） |
 | GET | `/vehicles/{vin}/latest-state` | `iov:rsms:vehicle:query` | RS-C04 最新状态：按采样时间选择最新（不按接收顺序覆盖），返回 `rawFields/derivedFields/rawVsDerived/parsedFields/protocolVersion/samplingTime/receiveTime/messageId` |
@@ -65,7 +79,7 @@
 | GET | `/vehicles/{vin}/energy` | `iov:rsms:vehicle:query` | RS-C04 时间范围能源数据：总压/总流/SOC/电池最小并联单元电压与温度原始/衍生字段、协议版本、采样时间 |
 | POST | `/vehicles/{vin}/commands` | `iov:rsms:vehicle:edit` | P0 车辆下行命令：body `{cmdType:QUERY/SETTING/CONTROL/ACTIVATION_ACK/KEY_EXCHANGE,protocolVersion?,parameterIds?,settings?[{parameterId,valueHex}],controlCommandId?,controlParametersHex?,activationStatus?,activationInfo?,keyType?,keyHex?,keyEnableTime?,keyExpireTime?,traceId?}`，生成真实 GB/T 下行帧并经 Kafka `iov.rsms.downlink` 下发，返回 CommandView |
 
-车辆 `targets[]` 字段：`clientPlatformId,clientPlatformCode,uniqueCode,serverPlatformCode,serverPlatformName,protocolVersion,accessStatus,active,enabled,effectiveFrom,effectiveTo,targetId`（`targetId` 保持 numeric id 字符串兼容）。
+车辆 `targets[]` 字段：`clientPlatformId,clientPlatformCode,uniqueCode,serverPlatformCode,serverPlatformName,protocolVersion,accessStatus,active,enabled,effectiveFrom,effectiveTo,targetId`（`clientPlatformId`/`targetId` 响应均为 string；`targetId` 仍为 numeric id 字符串兼容，前端按字符串使用）。
 `target_id` 新语义 = `String.valueOf(tb_client_platform.id)`；旧数据迁移见 `docs/database.md`。
 
 ## 4. 消息/补报/报警/报告/运维
@@ -118,5 +132,6 @@ IOV-RSMS 后端以内网 HTTP 代理模拟器查询/配置 API（默认 `rsms.si
 | GET | `/simulator/export` | `iov:rsms:simulator:query` | 参数 `vin,messageType,validationStatus,protocolVersion,sourceIp,startTime,endTime`；模拟器仅接收前三项，后端按 `protocolVersion/sourceIp/receivedAt` 做内存过滤；在线 `{online:true,records}`；离线空列表 |
 
 - **离线契约**：模拟器未部署、连接拒绝、超时、5xx、非 JSON、信封缺 `data` 均返回 HTTP 200 且 `online=false`（消息 `模拟器未运行或不可达`），不抛 500、不影响其他接口；4xx（404/400）按 `notFound/invalid` 返回在线业务态。
+- **ID 规范化**：模拟器侧 `frame.id` 为 Long，代理响应 `frames.records[].id`、`frames/{id}.frame.id`、`check-results.records[].id`、`export.records[].id` 统一输出为 JSON string（19 位雪花 ID 不丢精度）；`sessionId`/`vin` 等保持字符串，`total/pageNum/pageSize/responseAckCode/delayMs/port` 等普通数值保持 number。
 - **脱敏**：`config` 仅返回白名单字段（`policy,delayMs,rateLimitMaxPerWindow,rateLimitWindowMs,invalidFrameAction,host,port,protocolVersion,expectedUniqueCodes,expectedUsername,expectedPasswordConfigured,persistenceEnabled,tablePrefix,retentionDays`）；`expectedUniqueCodes` 逗号逐项首尾脱敏、`expectedUsername` 保留首尾（长度<=2 为 `***`、未配置为 `未配置`）；`apiToken/api_token/password/expectedPassword` 等字段直接删除/不返回，会话 `username` 兜底脱敏。
 - **审计**：`PUT /simulator/config` 在线成功时调用 `AuditService.success(operator,"SIMULATOR_CONFIG_UPDATE","SIMULATOR","default",before,after)` 写入 `rsms_audit_log`，`before/after` 仅含上述 5 个可编辑字段（脱敏快照），`operator` 取自 `OperatorResolver.currentOperator()`；同时保留 `@Log(title="模拟器配置", businessType=UPDATE, excludeParamNames={"token","apiToken","password","expectedPassword"})`。离线不写成功审计。

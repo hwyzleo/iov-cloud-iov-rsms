@@ -197,7 +197,7 @@ public class ServerPlatformAppService {
     public Map<String, Object> status(Long id) {
         ServerPlatform platform = detail(id);
         Map<String, Object> status = new LinkedHashMap<>();
-        status.put("id", platform.getId());
+        status.put("id", platform.getId() == null ? null : String.valueOf(platform.getId()));
         status.put("code", platform.getCode());
         status.put("name", platform.getName());
         status.put("runState", platform.getRunState());

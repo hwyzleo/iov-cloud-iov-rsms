@@ -172,7 +172,7 @@ public class MptRsmsSimulatorController {
         Map<String, Object> data = new LinkedHashMap<>();
         if (result.isOnline()) {
             Map<String, Object> raw = asMap(result.getData());
-            List<Object> records = sanitizeRecords(raw.get("records"));
+            List<Object> records = normalizeRecordIds(sanitizeRecords(raw.get("records")));
             data.put("online", true);
             data.put("records", records);
             data.put("total", asLong(raw.get("total"), records.size()));
@@ -203,7 +203,9 @@ public class MptRsmsSimulatorController {
         Map<String, Object> data = new LinkedHashMap<>();
         if (result.isOnline()) {
             data.put("online", true);
-            data.put("frame", SimulatorPayloadSanitizer.sanitize(asMap(result.getData())));
+            Map<String, Object> frame = SimulatorPayloadSanitizer.sanitize(asMap(result.getData())) instanceof Map<?, ?> map
+                    ? toStringKeyMap(map) : new LinkedHashMap<>();
+            data.put("frame", normalizeRecordId(frame));
         } else if (result.isOffline()) {
             data.put("online", false);
             data.put("message", OFFLINE_MESSAGE);
@@ -231,7 +233,7 @@ public class MptRsmsSimulatorController {
         Map<String, Object> data = new LinkedHashMap<>();
         if (result.isOnline()) {
             data.put("online", true);
-            data.put("records", sanitizeRecords(extractRecords(result.getData())));
+            data.put("records", normalizeRecordIds(sanitizeRecords(extractRecords(result.getData()))));
         } else if (result.isOffline()) {
             data.put("online", false);
             data.put("message", OFFLINE_MESSAGE);
@@ -253,7 +255,7 @@ public class MptRsmsSimulatorController {
             Object sanitized = SimulatorPayloadSanitizer.sanitizeSessions(extractRecords(result.getData()));
             List<Object> records = sanitized instanceof List<?> list ? new ArrayList<>(list) : new ArrayList<>();
             data.put("online", true);
-            data.put("records", records);
+            data.put("records", normalizeRecordIds(records));
         } else if (result.isOffline()) {
             data.put("online", false);
             data.put("message", OFFLINE_MESSAGE);
@@ -285,7 +287,7 @@ public class MptRsmsSimulatorController {
         SimulatorGateway.Result result = gateway.get("/export", query);
         Map<String, Object> data = new LinkedHashMap<>();
         if (result.isOnline()) {
-            List<Object> records = sanitizeRecords(extractRecords(result.getData()));
+            List<Object> records = normalizeRecordIds(sanitizeRecords(extractRecords(result.getData())));
             List<Object> filtered = new ArrayList<>();
             for (Object item : records) {
                 if (!(item instanceof Map<?, ?> map)) {
@@ -475,6 +477,26 @@ public class MptRsmsSimulatorController {
     private List<Object> sanitizeRecords(Object records) {
         Object sanitized = SimulatorPayloadSanitizer.sanitize(records);
         return sanitized instanceof List<?> list ? new ArrayList<>(list) : new ArrayList<>();
+    }
+
+    private List<Object> normalizeRecordIds(List<Object> records) {
+        List<Object> out = new ArrayList<>(records.size());
+        for (Object item : records) {
+            if (item instanceof Map<?, ?> map) {
+                out.add(normalizeRecordId(toStringKeyMap(map)));
+            } else {
+                out.add(item);
+            }
+        }
+        return out;
+    }
+
+    private Map<String, Object> normalizeRecordId(Map<String, Object> record) {
+        Object id = record.get("id");
+        if (id instanceof Number) {
+            record.put("id", String.valueOf(id));
+        }
+        return record;
     }
 
     private Map<String, Object> asMap(Object data) {

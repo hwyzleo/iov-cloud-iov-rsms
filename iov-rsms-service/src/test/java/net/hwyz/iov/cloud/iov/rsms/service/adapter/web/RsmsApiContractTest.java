@@ -196,7 +196,7 @@ class RsmsApiContractTest {
 
         when(clientService.detail(7L)).thenReturn(clientPlatform());
         mockMvc.perform(get("/api/mpt/rsms/v1/client-platforms/7")).andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.id").value(7));
+                .andExpect(jsonPath("$.data.id").value("7"));
         when(clientService.create(any(), any())).thenReturn(clientPlatform());
         mockMvc.perform(post("/api/mpt/rsms/v1/client-platforms").contentType("application/json")
                         .content("{\"serverPlatformCode\":\"NAT\",\"uniqueCode\":\"UNIQ_1\",\"encryptType\":3,\"encryptKey\":\"Key123\",\"enable\":true}"))
@@ -256,7 +256,7 @@ class RsmsApiContractTest {
                 .lastHeartbeatAt(Instant.now()).lastLoginSn(1).failureCount(0).commands(List.of(cmd)).build());
         mockMvc.perform(get("/api/mpt/rsms/v1/client-platforms/7/session"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.clientPlatformId").value(7))
+                .andExpect(jsonPath("$.data.clientPlatformId").value("7"))
                 .andExpect(jsonPath("$.data.state").value("LOGGED_IN"))
                 .andExpect(jsonPath("$.data.commands[0].commandId").value("CMD1"));
         when(clientService.commands(eq(7L), any())).thenReturn(new PageSlice<>(List.of(cmd), 1));
@@ -296,13 +296,13 @@ class RsmsApiContractTest {
         when(vehicleService.detail("LVGBY23E3LG000001")).thenReturn(detail);
         mockMvc.perform(get("/api/mpt/rsms/v1/vehicles/LVGBY23E3LG000001"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.targets[0].clientPlatformId").value(7))
+                .andExpect(jsonPath("$.data.targets[0].clientPlatformId").value("7"))
                 .andExpect(jsonPath("$.data.targets[0].clientPlatformCode").value("UNIQ_1"))
                 .andExpect(jsonPath("$.data.targets[0].uniqueCode").value("UNIQ_1"))
                 .andExpect(jsonPath("$.data.targets[0].serverPlatformCode").value("NAT"))
                 .andExpect(jsonPath("$.data.targets[0].serverPlatformName").value("国家平台"))
                 .andExpect(jsonPath("$.data.targetIds[0]").value("7"))
-                .andExpect(jsonPath("$.data.clientPlatformIds[0]").value(7))
+                .andExpect(jsonPath("$.data.clientPlatformIds[0]").value("7"))
                 .andExpect(jsonPath("$.data.history[0].historyType").value("ACCESS"));
 
         when(vehicleService.create(any(), any())).thenReturn(detail);
@@ -385,7 +385,7 @@ class RsmsApiContractTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.rawPayloadHex").value("0102"))
                 .andExpect(jsonPath("$.data.rawPayloadBase64").value("AQI="))
-                .andExpect(jsonPath("$.data.deliveryRecords[0].clientPlatformId").value(7))
+                .andExpect(jsonPath("$.data.deliveryRecords[0].clientPlatformId").value("7"))
                 .andExpect(jsonPath("$.data.deliveryRecords[0].uniqueCode").value("UNIQ_1"))
                 .andExpect(jsonPath("$.data.deliveryRecords[0].serverPlatformCode").value("NAT"))
                 .andExpect(jsonPath("$.data.jumps[0].targetId").value("7"));

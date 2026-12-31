@@ -63,7 +63,7 @@ public class OpsAppService {
             if (isConnected) connected++;
             ServerPlatform server = serverByCode.get(c.getServerPlatformCode());
             Map<String, Object> view = new LinkedHashMap<>();
-            view.put("clientPlatformId", c.getId());
+            view.put("clientPlatformId", c.getId() == null ? null : String.valueOf(c.getId()));
             view.put("targetId", String.valueOf(c.getId()));
             view.put("uniqueCode", c.getUniqueCode());
             view.put("name", c.getHostname() != null ? c.getHostname() : c.getUniqueCode());
@@ -123,7 +123,7 @@ public class OpsAppService {
         overview.put("platformConnectionStatus", conn);
         overview.put("serverPlatforms", servers.stream().map(s -> {
             Map<String, Object> m = new LinkedHashMap<>();
-            m.put("id", s.getId());
+            m.put("id", s.getId() == null ? null : String.valueOf(s.getId()));
             m.put("code", s.getCode());
             m.put("name", s.getName());
             m.put("type", s.getType());

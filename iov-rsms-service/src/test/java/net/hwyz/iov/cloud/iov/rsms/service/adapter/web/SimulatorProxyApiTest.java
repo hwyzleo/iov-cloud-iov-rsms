@@ -175,7 +175,7 @@ class SimulatorProxyApiTest {
                 .andExpect(jsonPath("$.data.total").value(1))
                 .andExpect(jsonPath("$.data.pageNum").value(2))
                 .andExpect(jsonPath("$.data.pageSize").value(50))
-                .andExpect(jsonPath("$.data.records[0].id").value(11))
+                .andExpect(jsonPath("$.data.records[0].id").value("11"))
                 .andExpect(jsonPath("$.data.records[0].password").doesNotExist())
                 .andReturn();
         assertFalse(framesResult.getResponse().getContentAsString().contains("PWD_SECRET"));
@@ -208,7 +208,7 @@ class SimulatorProxyApiTest {
                         .param("vin", "LVG12345678901234").param("validationStatus", "VALID").param("messageType", "REALTIME"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.online").value(true))
-                .andExpect(jsonPath("$.data.records[0].id").value(11))
+                .andExpect(jsonPath("$.data.records[0].id").value("11"))
                 .andExpect(jsonPath("$.data.records[0].validationStatus").value("VALID"));
         server.verify();
         server.reset();
@@ -284,8 +284,8 @@ class SimulatorProxyApiTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.online").value(true))
                 .andExpect(jsonPath("$.data.records.length()").value(2))
-                .andExpect(jsonPath("$.data.records[0].id").value(1))
-                .andExpect(jsonPath("$.data.records[1].id").value(7));
+                .andExpect(jsonPath("$.data.records[0].id").value("1"))
+                .andExpect(jsonPath("$.data.records[1].id").value("7"));
         server.verify();
 
         // 非法 ISO 时间：返回 400 业务错（610001），不触发模拟器请求

@@ -11,9 +11,11 @@ import net.hwyz.iov.cloud.iov.rsms.service.common.util.JsonUtils;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.model.*;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Web 响应装配（字段名与共享契约 §3 保持一致；敏感凭据/密码/密钥只写不读，仅输出配置/脱敏标记）。
@@ -23,11 +25,118 @@ public final class RsmsWebAssembler {
     private RsmsWebAssembler() {
     }
 
+    /**
+     * 管理 API 响应中 Long 型 ID 统一字符串化（避免 JS number 精度丢失），统计/数值字段不受影响。
+     */
+    private static final Set<String> ID_FIELDS = Set.of(
+            "id", "serverPlatformId", "clientPlatformId", "clientPlatformIds", "targetId", "targetIds",
+            "vehicleId", "messageId", "messageIds", "sourceMessageId", "triggeredByMessageId",
+            "lastMessageId", "resendTaskId", "taskId", "deliveryId", "relatedMessageIds",
+            "alarmEventId", "reportId", "alarmId", "objectId", "commandId", "windowId");
+
+    public static String id(Long value) {
+        return value == null ? null : String.valueOf(value);
+    }
+
+    public static String idText(Object value) {
+        if (value == null) {
+            return null;
+        }
+        return value instanceof String s ? s : String.valueOf(value);
+    }
+
+    /** 数组/集合中的 ID 逐项字符串化；null 保持 null。 */
+    public static Object idListValue(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof Collection<?> collection) {
+            List<Object> out = new ArrayList<>(collection.size());
+            for (Object item : collection) {
+                out.add(item == null ? null : String.valueOf(item));
+            }
+            return out;
+        }
+        if (value instanceof Object[] array) {
+            List<Object> out = new ArrayList<>(array.length);
+            for (Object item : array) {
+                out.add(item == null ? null : String.valueOf(item));
+            }
+            return out;
+        }
+        if (value instanceof Number) {
+            return String.valueOf(value);
+        }
+        return value;
+    }
+
+    /** 递归将响应结构中 ID 字段的数值转为字符串（仅 ID 字段，统计/数值字段保持 number）。 */
+    public static Object normalizeIdFields(Object value) {
+        if (value instanceof Map<?, ?> map) {
+            Map<String, Object> out = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                String key = String.valueOf(entry.getKey());
+                Object fieldValue = entry.getValue();
+                if (ID_FIELDS.contains(key)) {
+                    if (fieldValue instanceof Number) {
+                        out.put(key, String.valueOf(fieldValue));
+                    } else if (fieldValue instanceof Collection<?> || fieldValue instanceof Object[]) {
+                        out.put(key, idListValue(fieldValue));
+                    } else {
+                        out.put(key, fieldValue);
+                    }
+                } else {
+                    out.put(key, normalizeIdFields(fieldValue));
+                }
+            }
+            return out;
+        }
+        if (value instanceof Collection<?> collection) {
+            List<Object> out = new ArrayList<>(collection.size());
+            for (Object item : collection) {
+                out.add(normalizeIdFields(item));
+            }
+            return out;
+        }
+        if (value instanceof Object[] array) {
+            List<Object> out = new ArrayList<>(array.length);
+            for (Object item : array) {
+                out.add(normalizeIdFields(item));
+            }
+            return out;
+        }
+        return value;
+    }
+
+    public static Map<String, Object> idMap(Map<String, Object> raw) {
+        if (raw == null) {
+            return null;
+        }
+        Object normalized = normalizeIdFields(raw);
+        if (normalized instanceof Map<?, ?> map) {
+            Map<String, Object> out = new LinkedHashMap<>();
+            map.forEach((k, v) -> out.put(String.valueOf(k), v));
+            return out;
+        }
+        return raw;
+    }
+
+    public static List<Map<String, Object>> idMapList(List<Map<String, Object>> raw) {
+        if (raw == null) {
+            return null;
+        }
+        List<Map<String, Object>> out = new ArrayList<>(raw.size());
+        for (Map<String, Object> item : raw) {
+            out.add(idMap(item));
+        }
+        return out;
+    }
+
     // ---------------- server platform ----------------
 
     public static Map<String, Object> serverPlatformView(ServerPlatform p) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("id", p.getId());
+        m.put("id", id(p.getId()));
         m.put("code", p.getCode());
         m.put("name", p.getName());
         m.put("type", p.getType());
@@ -61,7 +170,7 @@ public final class RsmsWebAssembler {
 
     public static Map<String, Object> serverPlatformOptionView(ServerPlatform p) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("id", p.getId());
+        m.put("id", id(p.getId()));
         m.put("code", p.getCode());
         m.put("name", p.getName());
         m.put("type", p.getType());
@@ -76,7 +185,7 @@ public final class RsmsWebAssembler {
 
     public static Map<String, Object> clientPlatformView(ClientPlatform c) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("id", c.getId());
+        m.put("id", id(c.getId()));
         m.put("serverPlatformCode", c.getServerPlatformCode());
         m.put("serverPlatformName", c.getServerPlatformName());
         m.put("uniqueCode", c.getUniqueCode());
@@ -108,8 +217,8 @@ public final class RsmsWebAssembler {
 
     public static Map<String, Object> clientPlatformStateView(ClientPlatformState s) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("id", s.getId());
-        m.put("clientPlatformId", s.getClientPlatformId());
+        m.put("id", id(s.getId()));
+        m.put("clientPlatformId", id(s.getClientPlatformId()));
         m.put("state", s.getState());
         m.put("sessionId", s.getSessionId());
         m.put("remoteAddress", s.getRemoteAddress());
@@ -124,8 +233,8 @@ public final class RsmsWebAssembler {
 
     public static Map<String, Object> accountView(ClientPlatformAccount a) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("id", a.getId());
-        m.put("clientPlatformId", a.getClientPlatformId());
+        m.put("id", id(a.getId()));
+        m.put("clientPlatformId", id(a.getClientPlatformId()));
         m.put("username", a.getUsername());
         m.put("passwordConfigured", Boolean.TRUE.equals(a.getPasswordConfigured()));
         m.put("useLimit", a.getUseLimit());
@@ -140,8 +249,8 @@ public final class RsmsWebAssembler {
 
     public static Map<String, Object> loginHistoryView(ClientPlatformLoginHistory h) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("id", h.getId());
-        m.put("clientPlatformId", h.getClientPlatformId());
+        m.put("id", id(h.getId()));
+        m.put("clientPlatformId", id(h.getClientPlatformId()));
         m.put("username", h.getUsername());
         m.put("hostname", h.getHostname());
         m.put("loginTime", h.getLoginTime());
@@ -156,9 +265,9 @@ public final class RsmsWebAssembler {
 
     public static Map<String, Object> commandView(ClientPlatformCmd c) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("id", c.getId());
-        m.put("commandId", c.getCommandId());
-        m.put("clientPlatformId", c.getClientPlatformId());
+        m.put("id", id(c.getId()));
+        m.put("commandId", idText(c.getCommandId()));
+        m.put("clientPlatformId", id(c.getClientPlatformId()));
         m.put("cmdType", c.getCmdType());
         m.put("payload", c.getPayload());
         m.put("status", c.getStatus());
@@ -173,7 +282,7 @@ public final class RsmsWebAssembler {
 
     public static Map<String, Object> sessionView(ClientPlatformSessionView s) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("clientPlatformId", s.getClientPlatformId());
+        m.put("clientPlatformId", id(s.getClientPlatformId()));
         m.put("state", s.getState());
         m.put("sessionId", s.getSessionId());
         m.put("remoteAddress", s.getRemoteAddress());
@@ -191,7 +300,7 @@ public final class RsmsWebAssembler {
 
     public static Map<String, Object> vehicleView(VehicleAccess v) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("id", v.getId());
+        m.put("id", id(v.getId()));
         m.put("vin", v.getVin());
         m.put("modelCode", v.getModelCode());
         m.put("powerType", v.getPowerType());
@@ -206,7 +315,7 @@ public final class RsmsWebAssembler {
         m.put("reportStatus", v.getLastReportStatus());
         m.put("lastSamplingTime", v.getLastSamplingTime());
         m.put("lastReceiveTime", v.getLastReceiveTime());
-        m.put("lastMessageId", v.getLastMessageId());
+        m.put("lastMessageId", idText(v.getLastMessageId()));
         m.put("lastForwardTime", v.getLastForwardTime());
         m.put("lastAckTime", v.getLastAckTime());
         m.put("abnormalReason", v.getAbnormalReason());
@@ -225,8 +334,8 @@ public final class RsmsWebAssembler {
             targets.add(vehicleTargetView(target));
         }
         m.put("targets", targets);
-        m.put("targetIds", targets.stream().map(t -> t.get("targetId")).toList());
-        m.put("clientPlatformIds", targets.stream().map(t -> t.get("clientPlatformId")).toList());
+        m.put("targetIds", targets.stream().map(t -> idText(t.get("targetId"))).toList());
+        m.put("clientPlatformIds", targets.stream().map(t -> idText(t.get("clientPlatformId"))).toList());
         m.put("session", detail.getSession() == null ? null : vehicleSessionView(detail.getSession()));
         m.put("history", detail.getHistory().stream().map(RsmsWebAssembler::historyView).toList());
         return m;
@@ -234,7 +343,7 @@ public final class RsmsWebAssembler {
 
     public static Map<String, Object> vehicleTargetView(VehicleTargetDetail t) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("clientPlatformId", t.getClientPlatformId());
+        m.put("clientPlatformId", id(t.getClientPlatformId()));
         m.put("clientPlatformCode", t.getClientPlatformCode());
         m.put("uniqueCode", t.getUniqueCode());
         m.put("serverPlatformCode", t.getServerPlatformCode());
@@ -245,7 +354,7 @@ public final class RsmsWebAssembler {
         m.put("enabled", t.getEnabled());
         m.put("effectiveFrom", t.getEffectiveFrom());
         m.put("effectiveTo", t.getEffectiveTo());
-        m.put("targetId", t.getTargetId());
+        m.put("targetId", idText(t.getTargetId()));
         return m;
     }
 
@@ -264,18 +373,18 @@ public final class RsmsWebAssembler {
         m.put("failureCount", s.getFailureCount());
         m.put("kickedCount", s.getKickedCount());
         m.put("lastMessageType", s.getLastMessageType());
-        m.put("lastMessageId", s.getLastMessageId());
+        m.put("lastMessageId", idText(s.getLastMessageId()));
         return m;
     }
 
     public static Map<String, Object> historyView(VehicleHistory h) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("id", h.getId());
+        m.put("id", id(h.getId()));
         m.put("vin", h.getVin());
         m.put("historyType", h.getHistoryType());
         m.put("snapshotJson", h.getSnapshotJson());
         Object parsed = JsonUtils.parseObject(h.getSnapshotJson());
-        m.put("snapshot", parsed == null ? h.getSnapshotJson() : parsed);
+        m.put("snapshot", parsed == null ? h.getSnapshotJson() : normalizeIdFields(parsed));
         m.put("operator", h.getOperator());
         m.put("changedAt", h.getChangedAt());
         m.put("createTime", h.getCreateTime());
@@ -286,8 +395,8 @@ public final class RsmsWebAssembler {
 
     public static Map<String, Object> messageSummaryView(GbMessage msg) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("id", msg.getId());
-        m.put("messageId", msg.getMessageId());
+        m.put("id", id(msg.getId()));
+        m.put("messageId", idText(msg.getMessageId()));
         m.put("vin", msg.getVin());
         m.put("protocolVersion", msg.getProtocolVersion());
         m.put("commandFlag", msg.getCommandFlag());
@@ -304,8 +413,8 @@ public final class RsmsWebAssembler {
         m.put("outOfOrder", msg.getOutOfOrderFlag());
         m.put("late", msg.getLateFlag());
         m.put("traceId", msg.getTraceId());
-        m.put("sourceMessageId", msg.getSourceMessageId());
-        m.put("externalMessageId", msg.getExternalMessageId());
+        m.put("sourceMessageId", idText(msg.getSourceMessageId()));
+        m.put("externalMessageId", idText(msg.getExternalMessageId()));
         m.put("deviceId", msg.getDeviceId());
         m.put("payloadLength", msg.getPayloadLength());
         m.put("rawPayloadHex", msg.getRawHex());
@@ -344,9 +453,9 @@ public final class RsmsWebAssembler {
 
     public static Map<String, Object> anomalyView(MessageAnomaly a) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("id", a.getId());
-        m.put("anomalyId", a.getAnomalyId());
-        m.put("messageId", a.getMessageId());
+        m.put("id", id(a.getId()));
+        m.put("anomalyId", idText(a.getAnomalyId()));
+        m.put("messageId", idText(a.getMessageId()));
         m.put("vin", a.getVin());
         m.put("protocolVersion", a.getProtocolVersion());
         m.put("anomalyType", a.getAnomalyType());
@@ -365,11 +474,11 @@ public final class RsmsWebAssembler {
 
     public static Map<String, Object> deliveryView(TargetDelivery d) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("id", d.getId());
-        m.put("deliveryId", d.getDeliveryId());
-        m.put("messageId", d.getMessageId());
-        m.put("resendTaskId", d.getResendTaskId());
-        m.put("targetId", d.getTargetId());
+        m.put("id", id(d.getId()));
+        m.put("deliveryId", idText(d.getDeliveryId()));
+        m.put("messageId", idText(d.getMessageId()));
+        m.put("resendTaskId", idText(d.getResendTaskId()));
+        m.put("targetId", idText(d.getTargetId()));
         m.put("targetName", d.getTargetName());
         Long clientPlatformId = d.getClientPlatformId();
         if (clientPlatformId == null) {
@@ -379,7 +488,7 @@ public final class RsmsWebAssembler {
                 // legacy non-numeric
             }
         }
-        m.put("clientPlatformId", clientPlatformId);
+        m.put("clientPlatformId", id(clientPlatformId));
         m.put("clientPlatformCode", d.getClientPlatformCode());
         m.put("uniqueCode", d.getUniqueCode());
         m.put("serverPlatformCode", d.getServerPlatformCode());
@@ -407,13 +516,13 @@ public final class RsmsWebAssembler {
 
     public static Map<String, Object> resendTaskView(ResendTask t) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("id", t.getId());
-        m.put("taskId", t.getTaskId());
+        m.put("id", id(t.getId()));
+        m.put("taskId", idText(t.getTaskId()));
         m.put("vin", t.getVin());
         m.put("startTime", t.getStartTime());
         m.put("endTime", t.getEndTime());
-        m.put("messageIds", JsonUtils.parseObject(t.getMessageIds()));
-        m.put("targetIds", JsonUtils.parseObject(t.getTargetIds()));
+        m.put("messageIds", idListValue(JsonUtils.parseObject(t.getMessageIds())));
+        m.put("targetIds", idListValue(JsonUtils.parseObject(t.getTargetIds())));
         m.put("reason", t.getReason());
         m.put("status", t.getStatus());
         m.put("totalCount", t.getTotalCount());
@@ -444,11 +553,11 @@ public final class RsmsWebAssembler {
 
     public static Map<String, Object> resendItemView(ResendTaskItem i) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("id", i.getId());
-        m.put("taskId", i.getTaskId());
-        m.put("messageId", i.getMessageId());
-        m.put("targetId", i.getTargetId());
-        m.put("deliveryId", i.getDeliveryId());
+        m.put("id", id(i.getId()));
+        m.put("taskId", idText(i.getTaskId()));
+        m.put("messageId", idText(i.getMessageId()));
+        m.put("targetId", idText(i.getTargetId()));
+        m.put("deliveryId", idText(i.getDeliveryId()));
         m.put("resendable", i.getResendable());
         m.put("notResendableReason", i.getNotResendableReason());
         m.put("status", i.getStatus());
@@ -464,8 +573,8 @@ public final class RsmsWebAssembler {
 
     public static Map<String, Object> alarmSummaryView(AlarmEvent a) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("id", a.getId());
-        m.put("alarmId", a.getAlarmId());
+        m.put("id", id(a.getId()));
+        m.put("alarmId", idText(a.getAlarmId()));
         m.put("vin", a.getVin());
         m.put("alarmType", a.getAlarmType());
         m.put("level", a.getLevel());
@@ -481,8 +590,8 @@ public final class RsmsWebAssembler {
         m.put("ackTime", a.getAckTime());
         m.put("handled", a.getHandled());
         m.put("handledTime", a.getHandledTime());
-        m.put("messageId", a.getMessageId());
-        m.put("relatedMessageIds", JsonUtils.parseObject(a.getRelatedMessageIds()));
+        m.put("messageId", idText(a.getMessageId()));
+        m.put("relatedMessageIds", idListValue(JsonUtils.parseObject(a.getRelatedMessageIds())));
         m.put("traceId", a.getTraceId());
         m.put("createTime", a.getCreateTime());
         m.put("updateTime", a.getUpdateTime());
@@ -499,7 +608,7 @@ public final class RsmsWebAssembler {
         m.put("beforeData", before == null ? a.getBeforeDataJson() : before);
         m.put("afterData", after == null ? a.getAfterDataJson() : after);
         m.put("rawAlarm", JsonUtils.parseObject(a.getRawAlarmJson()));
-        m.put("triggeredByMessageId", a.getMessageId());
+        m.put("triggeredByMessageId", idText(a.getMessageId()));
         List<Map<String, Object>> handlings = detail.getHandlings().stream()
                 .map(RsmsWebAssembler::alarmHandlingView).toList();
         m.put("handlingRecords", handlings);
@@ -514,8 +623,8 @@ public final class RsmsWebAssembler {
 
     public static Map<String, Object> alarmHandlingView(AlarmHandling h) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("id", h.getId());
-        m.put("alarmId", h.getAlarmId());
+        m.put("id", id(h.getId()));
+        m.put("alarmId", idText(h.getAlarmId()));
         m.put("handled", h.getHandled());
         m.put("note", h.getNote());
         m.put("operator", h.getOperator());
@@ -526,11 +635,11 @@ public final class RsmsWebAssembler {
 
     public static Map<String, Object> monitoringWindowView(MonitoringWindow w) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("id", w.getId());
-        m.put("windowId", w.getWindowId());
+        m.put("id", id(w.getId()));
+        m.put("windowId", idText(w.getWindowId()));
         m.put("vin", w.getVin());
         m.put("kind", w.getKind());
-        m.put("alarmEventId", w.getAlarmEventId());
+        m.put("alarmEventId", idText(w.getAlarmEventId()));
         m.put("startTime", w.getStartTime());
         m.put("endTime", w.getEndTime());
         m.put("samplingIntervalMs", w.getSamplingIntervalMs());
@@ -540,8 +649,8 @@ public final class RsmsWebAssembler {
         m.put("lastSampleTime", w.getLastSampleTime());
         m.put("coverageSatisfied", w.getCoverageSatisfied());
         m.put("status", w.getStatus());
-        m.put("messageIds", JsonUtils.parseObject(w.getMessageIds()));
-        m.put("triggeredByMessageId", w.getTriggeredByMessageId());
+        m.put("messageIds", idListValue(JsonUtils.parseObject(w.getMessageIds())));
+        m.put("triggeredByMessageId", idText(w.getTriggeredByMessageId()));
         m.put("createTime", w.getCreateTime());
         m.put("updateTime", w.getUpdateTime());
         return m;
@@ -551,8 +660,8 @@ public final class RsmsWebAssembler {
 
     public static Map<String, Object> reportView(InspectionReport r) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("id", r.getId());
-        m.put("reportId", r.getReportId());
+        m.put("id", id(r.getId()));
+        m.put("reportId", idText(r.getReportId()));
         m.put("standardVersion", r.getStandardVersion());
         m.put("testObject", r.getTestObject());
         m.put("modelCode", r.getModelCode());
@@ -576,8 +685,8 @@ public final class RsmsWebAssembler {
 
     public static Map<String, Object> reportItemView(InspectionReportItem i) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("id", i.getId());
-        m.put("reportId", i.getReportId());
+        m.put("id", id(i.getId()));
+        m.put("reportId", idText(i.getReportId()));
         m.put("itemCategory", i.getItemCategory());
         m.put("itemType", i.getItemType());
         m.put("itemCode", i.getItemCode());
@@ -593,11 +702,11 @@ public final class RsmsWebAssembler {
 
     public static Map<String, Object> auditView(AuditLog a) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("auditId", a.getAuditId());
+        m.put("auditId", idText(a.getAuditId()));
         m.put("operator", a.getOperator());
         m.put("action", a.getAction());
         m.put("objectType", a.getObjectType());
-        m.put("objectId", a.getObjectId());
+        m.put("objectId", idText(a.getObjectId()));
         m.put("beforeValue", JsonUtils.parseObject(a.getBeforeValue()));
         m.put("afterValue", JsonUtils.parseObject(a.getAfterValue()));
         m.put("result", a.getResult());

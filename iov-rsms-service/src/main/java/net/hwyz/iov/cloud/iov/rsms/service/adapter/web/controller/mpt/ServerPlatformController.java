@@ -78,7 +78,7 @@ public class ServerPlatformController {
     @DeleteMapping("/{id}")
     public ApiResponse<Map<String, Object>> delete(@PathVariable("id") Long id) {
         service.delete(id, OperatorResolver.currentOperator());
-        return ApiResponse.ok(Map.of("deleted", true, "id", id));
+        return ApiResponse.ok(Map.of("deleted", true, "id", RsmsWebAssembler.id(id)));
     }
 
     @RequiresPermissions("iov:rsms:serverPlatform:test")
@@ -90,7 +90,7 @@ public class ServerPlatformController {
     @RequiresPermissions("iov:rsms:serverPlatform:query")
     @GetMapping("/{id}/status")
     public ApiResponse<Map<String, Object>> status(@PathVariable("id") Long id) {
-        return ApiResponse.ok(service.status(id));
+        return ApiResponse.ok(RsmsWebAssembler.idMap(service.status(id)));
     }
 
     private Integer parseType(String type) {
