@@ -8,10 +8,15 @@ import net.hwyz.iov.cloud.iov.rsms.service.common.exception.RsmsException;
 import net.hwyz.iov.cloud.iov.rsms.service.common.util.IdGenerator;
 import net.hwyz.iov.cloud.iov.rsms.service.common.util.JsonUtils;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.model.AlarmEvent;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.model.ClientPlatform;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.model.TargetDelivery;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.model.AlarmHandling;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.model.GbMessage;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.AlarmRepository;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.ClientPlatformRepository;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.DeliveryRepository;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.MessageRepository;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.ServerPlatformRepository;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.PageSlice;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.query.AlarmQuery;
 import net.hwyz.iov.cloud.iov.rsms.service.infrastructure.config.OpsProperties;
@@ -35,6 +40,9 @@ public class AlarmAppService {
 
     private final AlarmRepository alarmRepository;
     private final MessageRepository messageRepository;
+    private final DeliveryRepository deliveryRepository;
+    private final ClientPlatformRepository clientPlatformRepository;
+    private final ServerPlatformRepository serverPlatformRepository;
     private final AuditService auditService;
     private final OpsProperties opsProperties;
 
@@ -53,11 +61,28 @@ public class AlarmAppService {
             for (Object o : list) messageIds.add(String.valueOf(o));
         }
         List<GbMessage> relatedMessages = messageRepository.listByIds(new ArrayList<>(messageIds));
+        List<TargetDelivery> deliveries = deliveryRepository.listByMessageIds(new ArrayList<>(messageIds));
+        for (TargetDelivery d : deliveries) {
+            try {
+                Long clientId = Long.parseLong(d.getTargetId());
+                clientPlatformRepository.findById(clientId).ifPresent(client -> {
+                    d.setClientPlatformId(client.getId());
+                    d.setClientPlatformCode(client.getUniqueCode());
+                    d.setUniqueCode(client.getUniqueCode());
+                    d.setServerPlatformCode(client.getServerPlatformCode());
+                    serverPlatformRepository.findByCode(client.getServerPlatformCode())
+                            .ifPresent(server -> d.setServerPlatformName(server.getName()));
+                });
+            } catch (RuntimeException ignored) {
+                // 旧 target_id 非 numeric
+            }
+        }
         return AlarmDetail.builder()
                 .alarm(alarm)
                 .handlings(alarmRepository.listHandlings(alarmId))
                 .relatedMessages(relatedMessages)
                 .monitoringWindows(alarmRepository.listWindowsByVin(alarm.getVin()))
+                .deliveries(deliveries)
                 .build();
     }
 

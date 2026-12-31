@@ -11,7 +11,8 @@ import net.hwyz.iov.cloud.iov.rsms.service.common.exception.RsmsException;
 import net.hwyz.iov.cloud.iov.rsms.service.common.util.IdGenerator;
 import net.hwyz.iov.cloud.iov.rsms.service.common.util.JsonUtils;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.model.GbMessage;
-import net.hwyz.iov.cloud.iov.rsms.service.domain.model.PlatformTarget;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.model.ClientPlatform;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.model.ServerPlatform;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.model.ResendTask;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.model.ResendTaskItem;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.model.TargetDelivery;
@@ -19,7 +20,8 @@ import net.hwyz.iov.cloud.iov.rsms.service.domain.model.VehicleAccess;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.model.VehicleTarget;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.DeliveryRepository;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.MessageRepository;
-import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.PlatformRepository;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.ClientPlatformRepository;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.ServerPlatformRepository;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.ResendRepository;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.VehicleRepository;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.query.ResendTaskQuery;
@@ -44,7 +46,8 @@ public class ResendService {
 
     private final ResendRepository resendRepository;
     private final MessageRepository messageRepository;
-    private final PlatformRepository platformRepository;
+    private final ClientPlatformRepository clientPlatformRepository;
+    private final ServerPlatformRepository serverPlatformRepository;
     private final VehicleRepository vehicleRepository;
     private final DeliveryRepository deliveryRepository;
     private final DeliveryService deliveryService;
@@ -82,9 +85,9 @@ public class ResendService {
                 .build();
         resendRepository.insertTask(task);
 
-        List<PlatformTarget> requestedTargets = resolveRequestedTargets(command.getTargetIds());
         List<VehicleTarget> associations = vehicleRepository.listTargetsByVin(vin);
-        List<PlatformTarget> allTargets = platformRepository.listAllPlatforms();
+        List<ClientPlatform> allClients = clientPlatformRepository.listAll();
+        List<ServerPlatform> allServers = serverPlatformRepository.list(new net.hwyz.iov.cloud.iov.rsms.service.domain.repository.query.ServerPlatformQuery());
         List<ResendTaskItem> items = new ArrayList<>();
 
         if (command.getMessageIds() != null && !command.getMessageIds().isEmpty()) {
@@ -100,8 +103,8 @@ public class ResendService {
                                     : ResendEligibilityPolicy.MESSAGE_NOT_FOUND));
                     continue;
                 }
-                items.addAll(processMessageTargets(task, message, vehicle, associations, allTargets,
-                        requestedTargets, command.getTargetIds(), now));
+                items.addAll(processMessageTargets(task, message, vehicle, associations, allClients, allServers,
+                        command.getTargetIds(), now));
             }
         } else {
             List<GbMessage> messages = messageRepository.listByVinAndSamplingRange(vin, command.getStartTime(),
@@ -110,8 +113,8 @@ public class ResendService {
                 items.add(notResendableItem(taskId, "-", null, ResendEligibilityPolicy.NO_MESSAGES_IN_RANGE));
             }
             for (GbMessage message : messages) {
-                items.addAll(processMessageTargets(task, message, vehicle, associations, allTargets,
-                        requestedTargets, command.getTargetIds(), now));
+                items.addAll(processMessageTargets(task, message, vehicle, associations, allClients, allServers,
+                        command.getTargetIds(), now));
             }
         }
         for (ResendTaskItem item : items) {
@@ -125,24 +128,27 @@ public class ResendService {
 
     private List<ResendTaskItem> processMessageTargets(ResendTask task, GbMessage message, VehicleAccess vehicle,
                                                        List<VehicleTarget> associations,
-                                                       List<PlatformTarget> allTargets,
-                                                       List<PlatformTarget> requestedTargets,
+                                                       List<ClientPlatform> allClients,
+                                                       List<ServerPlatform> allServers,
                                                        List<String> requestedTargetIds, Instant now) {
         List<ResendTaskItem> items = new ArrayList<>();
-        List<PlatformTarget> targets;
+        List<TargetRef> targets = new ArrayList<>();
         boolean requested = requestedTargetIds != null && !requestedTargetIds.isEmpty();
         if (requested) {
-            targets = new ArrayList<>(requestedTargets);
             for (String requestedId : requestedTargetIds) {
-                boolean exists = requestedTargets.stream().anyMatch(t -> t.getTargetId().equals(requestedId));
-                if (!exists) {
-                    PlatformTarget placeholder = PlatformTarget.builder().targetId(requestedId).enabled(false)
-                            .accessStatus("MISSING").build();
-                    targets.add(placeholder);
+                ClientPlatform client = null;
+                try {
+                    client = clientPlatformRepository.findById(Long.parseLong(requestedId.trim())).orElse(null);
+                } catch (RuntimeException ignored) {
+                    // 非 numeric 目标 ID 视为不存在
                 }
+                targets.add(new TargetRef(requestedId, client,
+                        client == null ? null : findServer(client, allServers)));
             }
         } else {
-            targets = routingService.selectTargets(message, vehicle, associations, allTargets);
+            for (ClientPlatform client : routingService.selectTargets(message, vehicle, associations, allClients, allServers)) {
+                targets.add(new TargetRef(String.valueOf(client.getId()), client, findServer(client, allServers)));
+            }
         }
         if (targets.isEmpty()) {
             items.add(notResendableItem(task.getTaskId(), message.getMessageId(), null,
@@ -151,17 +157,17 @@ public class ResendService {
         }
         List<TargetDelivery> existingDeliveries = deliveryRepository.listByMessageId(message.getMessageId());
         List<ResendTaskItem> existingItems = resendRepository.listItemsByMessageId(message.getMessageId());
-        for (PlatformTarget target : targets) {
-            String reason = ResendEligibilityPolicy.evaluate(task.getVin(), message, target,
+        for (TargetRef ref : targets) {
+            String reason = ResendEligibilityPolicy.evaluate(task.getVin(), message, ref.client(), ref.server(),
                     existingDeliveries, existingItems, now);
             if (reason != null) {
-                items.add(notResendableItem(task.getTaskId(), message.getMessageId(), target.getTargetId(), reason));
+                items.add(notResendableItem(task.getTaskId(), message.getMessageId(), ref.targetId(), reason));
                 continue;
             }
             ResendTaskItem item = ResendTaskItem.builder()
                     .taskId(task.getTaskId())
                     .messageId(message.getMessageId())
-                    .targetId(target.getTargetId())
+                    .targetId(ref.targetId())
                     .resendable(true)
                     .status(ResendItemStatus.PENDING.name())
                     .attempts(0)
@@ -169,7 +175,7 @@ public class ResendService {
                     .updateTime(now)
                     .build();
             try {
-                TargetDelivery delivery = deliveryService.deliverResend(message, target, task);
+                TargetDelivery delivery = deliveryService.deliverResend(message, ref.client(), ref.server(), task);
                 item.setDeliveryId(delivery.getDeliveryId());
                 item.setStatus(mapDeliveryStatus(delivery.getStatus()));
                 item.setErrorMessage(delivery.getErrorMessage());
@@ -184,6 +190,15 @@ public class ResendService {
             items.add(item);
         }
         return items;
+    }
+
+    private ServerPlatform findServer(ClientPlatform client, List<ServerPlatform> servers) {
+        if (client == null) return null;
+        return servers.stream().filter(s -> client.getServerPlatformCode() != null
+                && client.getServerPlatformCode().equals(s.getCode())).findFirst().orElse(null);
+    }
+
+    private record TargetRef(String targetId, ClientPlatform client, ServerPlatform server) {
     }
 
     public ResendTaskDetail detail(String taskId) {
@@ -286,13 +301,6 @@ public class ResendService {
         if (DeliveryStatus.REJECTED.name().equals(status)) return ResendItemStatus.REJECTED.name();
         if (DeliveryStatus.UNKNOWN.name().equals(status)) return ResendItemStatus.UNKNOWN.name();
         return ResendItemStatus.FAILED.name();
-    }
-
-    private List<PlatformTarget> resolveRequestedTargets(List<String> targetIds) {
-        if (targetIds == null || targetIds.isEmpty()) {
-            return List.of();
-        }
-        return new ArrayList<>(platformRepository.findPlatformsByIds(targetIds));
     }
 
     private void validateCommand(ResendTaskCommand command) {

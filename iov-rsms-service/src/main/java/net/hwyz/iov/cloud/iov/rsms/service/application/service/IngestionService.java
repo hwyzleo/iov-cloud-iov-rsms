@@ -14,15 +14,18 @@ import net.hwyz.iov.cloud.iov.rsms.service.domain.model.AlarmEvent;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.model.GbMessage;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.model.MessageAnomaly;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.model.MonitoringWindow;
-import net.hwyz.iov.cloud.iov.rsms.service.domain.model.PlatformTarget;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.model.ClientPlatform;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.model.TargetDelivery;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.model.VehicleAccess;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.model.ServerPlatform;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.model.VehicleTarget;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.protocol.Gb32960Parser;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.protocol.GbPacket;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.protocol.ValidationIssue;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.MessageRepository;
-import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.PlatformRepository;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.ClientPlatformRepository;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.ServerPlatformRepository;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.query.ServerPlatformQuery;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.VehicleRepository;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.service.MessageValidator;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.service.ParsedJsonBuilder;
@@ -47,15 +50,23 @@ public class IngestionService {
     private final Gb32960Parser parser = new Gb32960Parser();
     private final MessageRepository messageRepository;
     private final VehicleRepository vehicleRepository;
-    private final PlatformRepository platformRepository;
+    private final ClientPlatformRepository clientPlatformRepository;
+    private final ServerPlatformRepository serverPlatformRepository;
     private final MessageValidator validator;
     private final ParsedJsonBuilder parsedJsonBuilder;
     private final RoutingService routingService;
     private final DeliveryService deliveryService;
     private final AlarmService alarmService;
+    private final VehicleDownlinkService vehicleDownlinkService;
+    private final VehicleSessionService vehicleSessionService;
 
     public IngestResult ingestRaw(byte[] rawPacket, String traceId, String sourceMessageId,
                                   String deviceId, Instant receiveTime) {
+        return ingestRaw(rawPacket, traceId, sourceMessageId, deviceId, receiveTime, null);
+    }
+
+    public IngestResult ingestRaw(byte[] rawPacket, String traceId, String sourceMessageId,
+                                  String deviceId, Instant receiveTime, Boolean explicitPowerDownSignal) {
         Instant now = receiveTime == null ? Instant.now() : receiveTime;
         if (rawPacket == null) {
             rawPacket = new byte[0];
@@ -187,14 +198,15 @@ public class IngestionService {
         List<MonitoringWindow> windows = new ArrayList<>();
         if (status != ValidationStatus.INVALID) {
             alarms = alarmService.processMessage(message, packet, beforeSnapshot);
-            windows = alarmService.processMonitoring(message, packet);
+            windows = alarmService.processMonitoring(message, packet, explicitPowerDownSignal);
         }
 
         List<TargetDelivery> deliveries = new ArrayList<>();
         if (status != ValidationStatus.INVALID && vehicle != null) {
-            List<PlatformTarget> candidates = platformRepository.listAllPlatforms();
+            List<ClientPlatform> candidates = clientPlatformRepository.listAll();
+            List<ServerPlatform> servers = serverPlatformRepository.list(new ServerPlatformQuery());
             List<VehicleTarget> associations = vehicleRepository.listTargetsByVin(vin);
-            List<PlatformTarget> targets = routingService.selectTargets(message, vehicle, associations, candidates);
+            List<ClientPlatform> targets = routingService.selectTargets(message, vehicle, associations, candidates, servers);
             deliveries = deliveryService.deliverInitial(message, targets);
             if (!alarms.isEmpty()) {
                 alarmService.applyDeliveryStatus(messageId, deliveries);
@@ -231,6 +243,35 @@ public class IngestionService {
             int updated = vehicleRepository.updateVehicle(vehicle, expectedVersion);
             if (updated == 0) {
                 log.warn("车辆最近上报状态更新乐观锁冲突（保留报文记录）: vin={}, messageId={}", vin, messageId);
+            }
+        }
+
+        if (vehicleSessionService != null && vin != null) {
+            try {
+                if (status == ValidationStatus.INVALID) {
+                    vehicleSessionService.onFailure(vin, errorCode == null ? "报文校验失败" : errorCode);
+                } else if (packet.getVersion() != null) {
+                    int cmd = packet.getCommandFlag();
+                    if (cmd == CommandFlag.VEHICLE_LOGIN.getCode()) {
+                        vehicleSessionService.onLogin(vin, deviceId, effectiveTrace, messageId, now);
+                    } else if (cmd == CommandFlag.VEHICLE_LOGOUT.getCode()) {
+                        vehicleSessionService.onLogout(vin, deviceId, now);
+                    } else if (cmd == CommandFlag.HEARTBEAT.getCode()) {
+                        vehicleSessionService.onHeartbeat(vin, deviceId, now);
+                    } else {
+                        vehicleSessionService.onMessage(vin, messageType, messageId, deviceId, now);
+                    }
+                }
+            } catch (RuntimeException e) {
+                log.warn("车辆会话状态更新失败（保留报文处理结果）: vin={}, error={}", vin, e.getClass().getSimpleName());
+            }
+        }
+        if (vehicleDownlinkService != null) {
+            try {
+                vehicleDownlinkService.handleVehicleUplinkMessage(message, packet,
+                        status == ValidationStatus.INVALID ? errorCode : null);
+            } catch (RuntimeException e) {
+                log.warn("车辆上行应答/下行命令匹配失败: messageId={}, error={}", messageId, e.getClass().getSimpleName());
             }
         }
 

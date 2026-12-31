@@ -1,6 +1,5 @@
 package net.hwyz.iov.cloud.iov.rsms.service.domain.protocol;
 
-import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.Data;
 import net.hwyz.iov.cloud.iov.rsms.service.common.enums.AckFlag;
 import net.hwyz.iov.cloud.iov.rsms.service.common.enums.CommandFlag;
@@ -45,7 +44,6 @@ public class GbPacket {
     private SignatureInfo signature;
     private List<ValidationIssue> issues = new ArrayList<>();
 
-    @JsonIgnore
     public boolean hasIssue(String type) {
         return issues.stream().anyMatch(i -> type.equals(i.getType()));
     }

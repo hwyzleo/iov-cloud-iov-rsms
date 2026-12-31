@@ -25,7 +25,8 @@ import static org.junit.jupiter.api.Assertions.*;
 @DisplayName("接收校验/异常队列/去重幂等/乱序迟到/路由逐目标投递（端到端内存）")
 class MessageIngestionTest {
 
-    private InMemoryRsmsRepositories.Platform platformRepo;
+    private InMemoryRsmsRepositories.ServerPlatformRepo serverRepo;
+    private InMemoryRsmsRepositories.ClientPlatformRepo clientRepo;
     private InMemoryRsmsRepositories.Vehicle vehicleRepo;
     private InMemoryRsmsRepositories.Message messageRepo;
     private InMemoryRsmsRepositories.Delivery deliveryRepo;
@@ -38,29 +39,33 @@ class MessageIngestionTest {
 
     @BeforeEach
     void setUp() {
-        platformRepo = new InMemoryRsmsRepositories.Platform();
+        serverRepo = new InMemoryRsmsRepositories.ServerPlatformRepo();
+        clientRepo = new InMemoryRsmsRepositories.ClientPlatformRepo();
         vehicleRepo = new InMemoryRsmsRepositories.Vehicle();
         messageRepo = new InMemoryRsmsRepositories.Message();
         deliveryRepo = new InMemoryRsmsRepositories.Delivery();
         alarmRepo = new InMemoryRsmsRepositories.Alarm();
         PlatformAdapterRegistry registry = new PlatformAdapterRegistry(List.of(new SimulatedPlatformAdapter()));
-        deliveryService = new DeliveryService(deliveryRepo, messageRepo, platformRepo, registry);
+        deliveryService = new DeliveryService(deliveryRepo, messageRepo, clientRepo, serverRepo, registry);
         routingService = new RoutingService();
-        AlarmService alarmService = new AlarmService(alarmRepo);
+        AlarmService alarmService = new AlarmService(alarmRepo, messageRepo);
         validator = new MessageValidator();
         parsedJsonBuilder = new ParsedJsonBuilder();
-        ingestionService = new IngestionService(messageRepo, vehicleRepo, platformRepo, validator,
-                parsedJsonBuilder, routingService, deliveryService, alarmService);
+        ingestionService = new IngestionService(messageRepo, vehicleRepo, clientRepo, serverRepo, validator,
+                parsedJsonBuilder, routingService, deliveryService, alarmService, null, null);
         vehicleRepo.insertVehicle(VehicleAccess.builder()
                 .vin(VIN2).modelCode("MODEL_X").powerType("PURE_ELECTRIC").terminalId("T1")
                 .enterpriseCode("ENT1").regionCode("310000").protocolVersion("2025").accessStatus("APPROVED")
                 .effectiveFrom(TIME.minusSeconds(3600)).lastReportStatus("NEVER").rowVersion(1).deleted(false)
                 .build());
-        platformRepo.insertPlatform(PlatformTarget.builder()
-                .targetId("PT_NAT_1").platformRole("CLIENT").platformType("NATIONAL").name("国家平台")
-                .code("NAT1").protocolVersion("2025").endpointUrl("https://platform.example/api")
-                .vehicleScope("{\"mode\":\"ALL\"}").messageMapping("{\"adapter\":\"SIMULATED\",\"simulateDelivery\":\"SENT\"}")
-                .accessStatus("APPROVED").enabled(true).rowVersion(1).deleted(false).build());
+        serverRepo.insert(ServerPlatform.builder().id(1L).code("SRV1").name("国家平台").type(1)
+                .url("https://platform.example/api").port(32960).protocol("2025").enabled(true)
+                .accessStatus("APPROVED").rowValid(true).rowVersion(1).build());
+        clientRepo.insert(ClientPlatform.builder().serverPlatformCode("SRV1").uniqueCode("UNIQ_INGEST")
+                .collectFrequency(30).reportFrequency(30).encryptType(1).enable(true)
+                .vehicleScope("{\"mode\":\"ALL\"}")
+                .messageMapping("{\"adapter\":\"SIMULATED\",\"simulateDelivery\":\"SENT\"}")
+                .accessStatus("APPROVED").rowValid(true).rowVersion(1).build());
     }
 
     private byte[] goldenRealtime() {
@@ -100,7 +105,7 @@ class MessageIngestionTest {
         assertFalse(delivery.getAcked());
         assertNull(delivery.getAckTime());
         assertEquals("trace-1", delivery.getTraceId());
-        assertEquals("PT_NAT_1", delivery.getTargetId());
+        assertEquals("1", delivery.getTargetId());
 
         VehicleAccess vehicle = vehicleRepo.findByVin(VIN2).orElseThrow();
         assertEquals(TIME, vehicle.getLastSamplingTime());

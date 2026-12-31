@@ -11,7 +11,8 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class DeliveryContext {
     private GbMessage message;
-    private PlatformTarget target;
+    private ClientPlatform clientPlatform;
+    private ServerPlatform serverPlatform;
     private String traceId;
     private String deliveryKind;
     private String resendTaskId;

@@ -24,7 +24,8 @@ import static org.junit.jupiter.api.Assertions.*;
 @DisplayName("补报：7d 可补性/不可补原因/重复识别/逐目标结果/不误记已接收/断点恢复")
 class ResendServiceTest {
 
-    private InMemoryRsmsRepositories.Platform platformRepo;
+    private InMemoryRsmsRepositories.ServerPlatformRepo serverRepo;
+    private InMemoryRsmsRepositories.ClientPlatformRepo clientRepo;
     private InMemoryRsmsRepositories.Vehicle vehicleRepo;
     private InMemoryRsmsRepositories.Message messageRepo;
     private InMemoryRsmsRepositories.Delivery deliveryRepo;
@@ -33,37 +34,52 @@ class ResendServiceTest {
     private DeliveryService deliveryService;
     private ResendService resendService;
     private final Instant now = Instant.now();
+    private ClientPlatform ackClient;
+    private ClientPlatform sentClient;
+    private ClientPlatform failClient;
+    private ServerPlatform server2025;
+    private ServerPlatform server2016;
 
     @BeforeEach
     void setUp() {
-        platformRepo = new InMemoryRsmsRepositories.Platform();
+        serverRepo = new InMemoryRsmsRepositories.ServerPlatformRepo();
+        clientRepo = new InMemoryRsmsRepositories.ClientPlatformRepo();
         vehicleRepo = new InMemoryRsmsRepositories.Vehicle();
         messageRepo = new InMemoryRsmsRepositories.Message();
         deliveryRepo = new InMemoryRsmsRepositories.Delivery();
         resendRepo = new InMemoryRsmsRepositories.Resend();
         auditRepo = new InMemoryRsmsRepositories.Audit();
-        deliveryService = new DeliveryService(deliveryRepo, messageRepo, platformRepo,
+        deliveryService = new DeliveryService(deliveryRepo, messageRepo, clientRepo, serverRepo,
                 new PlatformAdapterRegistry(List.of(new SimulatedPlatformAdapter())));
-        resendService = new ResendService(resendRepo, messageRepo, platformRepo, vehicleRepo,
+        resendService = new ResendService(resendRepo, messageRepo, clientRepo, serverRepo, vehicleRepo,
                 deliveryRepo, deliveryService, new RoutingService(), new AuditService(auditRepo));
         vehicleRepo.insertVehicle(VehicleAccess.builder().vin(VIN2).accessStatus("APPROVED")
                 .protocolVersion("2025").regionCode("310000").effectiveFrom(now.minusSeconds(86400))
                 .rowVersion(1).deleted(false).build());
-        platformRepo.insertPlatform(PlatformTarget.builder().targetId("T_ACK").platformRole("CLIENT")
-                .platformType("NATIONAL").name("ACK平台").code("T_ACK").protocolVersion("2025")
-                .endpointUrl("https://ack.example").accessStatus("APPROVED").enabled(true)
-                .messageMapping("{\"adapter\":\"SIMULATED\",\"simulateDelivery\":\"ACK\"}")
-                .rowVersion(1).deleted(false).build());
-        platformRepo.insertPlatform(PlatformTarget.builder().targetId("T_SENT").platformRole("CLIENT")
-                .platformType("LOCAL").name("SENT平台").code("T_SENT").protocolVersion("2025")
-                .endpointUrl("https://sent.example").accessStatus("APPROVED").enabled(true)
-                .messageMapping("{\"adapter\":\"SIMULATED\",\"simulateDelivery\":\"SENT\"}")
-                .rowVersion(1).deleted(false).build());
-        platformRepo.insertPlatform(PlatformTarget.builder().targetId("T_FAIL").platformRole("CLIENT")
-                .platformType("LOCAL").name("FAIL平台").code("T_FAIL").protocolVersion("2025")
-                .endpointUrl("https://fail.example").accessStatus("APPROVED").enabled(true)
-                .messageMapping("{\"adapter\":\"SIMULATED\",\"simulateDelivery\":\"FAIL\"}")
-                .rowVersion(1).deleted(false).build());
+        server2025 = ServerPlatform.builder().code("SRV_2025").name("国家平台").type(1).url("127.0.0.1")
+                .port(32960).protocol("2025").enabled(true).accessStatus("APPROVED").rowValid(true).rowVersion(1).build();
+        serverRepo.insert(server2025);
+        server2016 = ServerPlatform.builder().code("SRV_2016").name("地方平台").type(2).url("127.0.0.1")
+                .port(32960).protocol("2016").enabled(true).accessStatus("APPROVED").rowValid(true).rowVersion(1).build();
+        serverRepo.insert(server2016);
+        ackClient = client("T_ACK", "SRV_2025", "{\"adapter\":\"SIMULATED\",\"simulateDelivery\":\"ACK\"}");
+        sentClient = client("T_SENT", "SRV_2025", "{\"adapter\":\"SIMULATED\",\"simulateDelivery\":\"SENT\"}");
+        failClient = client("T_FAIL", "SRV_2025", "{\"adapter\":\"SIMULATED\",\"simulateDelivery\":\"FAIL\"}");
+        clientRepo.insert(ackClient);
+        clientRepo.insert(sentClient);
+        clientRepo.insert(failClient);
+    }
+
+    private ClientPlatform client(String uniqueCode, String serverCode, String mapping) {
+        return ClientPlatform.builder().serverPlatformCode(serverCode).uniqueCode(uniqueCode)
+                .hostname(uniqueCode).collectFrequency(30).reportFrequency(30).encryptType(1)
+                .enable(true).accessStatus("APPROVED")
+                .vehicleScope("{\"mode\":\"ALL\"}").messageMapping(mapping)
+                .rowValid(true).rowVersion(1).build();
+    }
+
+    private String targetId(ClientPlatform client) {
+        return String.valueOf(client.getId());
     }
 
     private GbMessage msg(String id, Instant sampling, byte[] raw) {
@@ -90,25 +106,29 @@ class ResendServiceTest {
         GbMessage recent = msg("M1", now.minusSeconds(3600), new byte[]{1, 2});
         GbMessage old = msg("M2", now.minusSeconds(8 * 86400L), new byte[]{1, 2});
         GbMessage noRaw = msg("M3", now.minusSeconds(3600), null);
-        PlatformTarget ack = platformRepo.findPlatformById("T_ACK").orElseThrow();
-        PlatformTarget disabled = PlatformTarget.builder().targetId("T_OFF").enabled(false)
-                .accessStatus("APPROVED").protocolVersion("2025").build();
-        PlatformTarget mismatch = PlatformTarget.builder().targetId("T_MIS").enabled(true)
-                .accessStatus("APPROVED").protocolVersion("2016").build();
-        TargetDelivery acked = TargetDelivery.builder().deliveryId("D1").messageId("M1").targetId("T_ACK")
-                .status("ACKED").deliveryKind("INITIAL").build();
-        ResendTaskItem sentItem = ResendTaskItem.builder().taskId("RT1").messageId("M1").targetId("T_SENT")
-                .status("SENT").build();
+        ClientPlatform disabled = client("T_OFF", "SRV_2025", "");
+        disabled.setEnable(false);
+        ClientPlatform mismatch = client("T_MIS", "SRV_2016", "");
+        TargetDelivery acked = TargetDelivery.builder().deliveryId("D1").messageId("M1")
+                .targetId(targetId(ackClient)).status("ACKED").deliveryKind("INITIAL").build();
+        ResendTaskItem sentItem = ResendTaskItem.builder().taskId("RT1").messageId("M1")
+                .targetId(targetId(sentClient)).status("SENT").build();
 
-        assertEquals(ResendEligibilityPolicy.MESSAGE_NOT_FOUND, ResendEligibilityPolicy.evaluate(VIN2, null, ack, List.of(), List.of(), now));
-        assertEquals(ResendEligibilityPolicy.EXCEED_7_DAYS, ResendEligibilityPolicy.evaluate(VIN2, old, ack, List.of(), List.of(), now));
-        assertEquals(ResendEligibilityPolicy.MISSING_RAW_PAYLOAD, ResendEligibilityPolicy.evaluate(VIN2, noRaw, ack, List.of(), List.of(), now));
-        assertEquals(ResendEligibilityPolicy.TARGET_UNAVAILABLE, ResendEligibilityPolicy.evaluate(VIN2, recent, disabled, List.of(), List.of(), now));
-        assertEquals(ResendEligibilityPolicy.TARGET_PROTOCOL_MISMATCH, ResendEligibilityPolicy.evaluate(VIN2, recent, mismatch, List.of(), List.of(), now));
-        assertEquals(ResendEligibilityPolicy.ALREADY_ACKED, ResendEligibilityPolicy.evaluate(VIN2, recent, ack, List.of(acked), List.of(), now));
-        assertEquals(ResendEligibilityPolicy.DUPLICATE_RESEND, ResendEligibilityPolicy.evaluate(VIN2, recent,
-                platformRepo.findPlatformById("T_SENT").orElseThrow(), List.of(), List.of(sentItem), now));
-        assertNull(ResendEligibilityPolicy.evaluate(VIN2, recent, ack, List.of(), List.of(), now));
+        assertEquals(ResendEligibilityPolicy.MESSAGE_NOT_FOUND,
+                ResendEligibilityPolicy.evaluate(VIN2, null, ackClient, server2025, List.of(), List.of(), now));
+        assertEquals(ResendEligibilityPolicy.EXCEED_7_DAYS,
+                ResendEligibilityPolicy.evaluate(VIN2, old, ackClient, server2025, List.of(), List.of(), now));
+        assertEquals(ResendEligibilityPolicy.MISSING_RAW_PAYLOAD,
+                ResendEligibilityPolicy.evaluate(VIN2, noRaw, ackClient, server2025, List.of(), List.of(), now));
+        assertEquals(ResendEligibilityPolicy.TARGET_UNAVAILABLE,
+                ResendEligibilityPolicy.evaluate(VIN2, recent, disabled, server2025, List.of(), List.of(), now));
+        assertEquals(ResendEligibilityPolicy.TARGET_PROTOCOL_MISMATCH,
+                ResendEligibilityPolicy.evaluate(VIN2, recent, mismatch, server2016, List.of(), List.of(), now));
+        assertEquals(ResendEligibilityPolicy.ALREADY_ACKED,
+                ResendEligibilityPolicy.evaluate(VIN2, recent, ackClient, server2025, List.of(acked), List.of(), now));
+        assertEquals(ResendEligibilityPolicy.DUPLICATE_RESEND,
+                ResendEligibilityPolicy.evaluate(VIN2, recent, sentClient, server2025, List.of(), List.of(sentItem), now));
+        assertNull(ResendEligibilityPolicy.evaluate(VIN2, recent, ackClient, server2025, List.of(), List.of(), now));
     }
 
     @Test
@@ -117,7 +137,7 @@ class ResendServiceTest {
         msg("M_RECENT", now.minusSeconds(3600), new byte[]{1, 2});
         msg("M_OLD", now.minusSeconds(8 * 86400L), new byte[]{1, 2});
         ResendTask task = resendService.createTask(
-                command("监管平台要求补报", List.of("M_RECENT", "M_OLD", "M_MISSING"), List.of("T_ACK")), "tester");
+                command("监管平台要求补报", List.of("M_RECENT", "M_OLD", "M_MISSING"), List.of(targetId(ackClient))), "tester");
         assertEquals("COMPLETED", task.getStatus());
         assertEquals(3, task.getTotalCount());
         assertEquals(1, task.getSuccessCount(), "仅 ACKED 计成功");
@@ -141,7 +161,7 @@ class ResendServiceTest {
     void sentNoAckNotCountedAsAccepted() {
         msg("M_SENT", now.minusSeconds(600), new byte[]{1, 2});
         ResendTask task = resendService.createTask(
-                command("补报", List.of("M_SENT"), List.of("T_SENT")), "tester");
+                command("补报", List.of("M_SENT"), List.of(targetId(sentClient))), "tester");
         assertEquals(0, task.getSuccessCount());
         assertEquals(1, task.getSentCount());
         assertEquals("FAILED", task.getStatus());
@@ -157,7 +177,7 @@ class ResendServiceTest {
     @DisplayName("失败补报与断点恢复：持久投递重试成功后 refreshTask 更新任务/明细为已确认")
     void failedResendRecovery() {
         msg("M_FAIL", now.minusSeconds(600), new byte[]{1, 2});
-        ResendTask task = resendService.createTask(command("补报", List.of("M_FAIL"), List.of("T_FAIL")), "tester");
+        ResendTask task = resendService.createTask(command("补报", List.of("M_FAIL"), List.of(targetId(failClient))), "tester");
         assertEquals("FAILED", task.getStatus());
         assertEquals(1, task.getFailedCount());
         ResendTaskDetail detail = resendService.detail(task.getTaskId());
@@ -167,9 +187,8 @@ class ResendServiceTest {
         assertEquals(1, delivery.getRetryCount());
         assertNotNull(delivery.getNextRetryTime());
 
-        // 平台恢复并到期重试
-        platformRepo.findPlatformById("T_FAIL").orElseThrow().setMessageMapping(
-                "{\"adapter\":\"SIMULATED\",\"simulateDelivery\":\"ACK\"}");
+        failClient.setMessageMapping("{\"adapter\":\"SIMULATED\",\"simulateDelivery\":\"ACK\"}");
+        clientRepo.update(failClient, 1);
         delivery.setNextRetryTime(now.minusSeconds(1));
         deliveryRepo.update(delivery);
         assertEquals(1, deliveryService.retryDue(10));
@@ -183,16 +202,16 @@ class ResendServiceTest {
     @DisplayName("重复识别与覆盖：再次补报同一已 ACK/SENT 报文记不可补原因；按范围补报无报文明确原因")
     void duplicateAndCoveredAndEmptyRange() {
         msg("M_COVER", now.minusSeconds(600), new byte[]{1, 2});
-        ResendTask first = resendService.createTask(command("首次补报", List.of("M_COVER"), List.of("T_ACK")), "u");
+        ResendTask first = resendService.createTask(command("首次补报", List.of("M_COVER"), List.of(targetId(ackClient))), "u");
         assertEquals("COMPLETED", first.getStatus());
-        ResendTask second = resendService.createTask(command("重复补报", List.of("M_COVER"), List.of("T_ACK")), "u");
+        ResendTask second = resendService.createTask(command("重复补报", List.of("M_COVER"), List.of(targetId(ackClient))), "u");
         assertEquals("NO_RESENDABLE", second.getStatus());
         ResendTaskDetail detail = resendService.detail(second.getTaskId());
         assertEquals("ALREADY_ACKED", detail.getItems().get(0).getNotResendableReason());
 
         msg("M_SENT2", now.minusSeconds(600), new byte[]{3, 4});
-        resendService.createTask(command("首次", List.of("M_SENT2"), List.of("T_SENT")), "u");
-        ResendTask dupSent = resendService.createTask(command("重复", List.of("M_SENT2"), List.of("T_SENT")), "u");
+        resendService.createTask(command("首次", List.of("M_SENT2"), List.of(targetId(sentClient))), "u");
+        ResendTask dupSent = resendService.createTask(command("重复", List.of("M_SENT2"), List.of(targetId(sentClient))), "u");
         assertEquals("DUPLICATE_RESEND", resendService.detail(dupSent.getTaskId()).getItems().get(0).getNotResendableReason());
 
         ResendTaskCommand range = new ResendTaskCommand();
@@ -216,7 +235,7 @@ class ResendServiceTest {
         range.setStartTime(now.minusSeconds(3600));
         range.setEndTime(now);
         ResendTask task = resendService.createTask(range, "u");
-        assertEquals(3, task.getTotalCount(), "3 个 APPROVED 目标全部路由");
+        assertEquals(3, task.getTotalCount(), "3 个 APPROVED 客户端平台目标全部路由");
         assertEquals(1, task.getSuccessCount(), "仅 T_ACK 已确认");
         assertEquals(1, task.getSentCount(), "T_SENT 内部发送无确认");
         assertEquals(1, task.getFailedCount(), "T_FAIL 失败");
@@ -227,7 +246,6 @@ class ResendServiceTest {
             resendService.createTask(c, "u");
         });
         assertEquals(RsmsErrorCode.INVALID_ARGUMENT, missingReason.getErrorCode());
-
         RsmsException noRange = assertThrows(RsmsException.class, () -> {
             ResendTaskCommand c = new ResendTaskCommand();
             c.setVin(VIN2);
@@ -235,7 +253,6 @@ class ResendServiceTest {
             resendService.createTask(c, "u");
         });
         assertEquals(RsmsErrorCode.INVALID_ARGUMENT, noRange.getErrorCode());
-
         RsmsException wrongVehicle = assertThrows(RsmsException.class, () -> {
             ResendTaskCommand c = command("补报", List.of("M_RANGE"), null);
             c.setVin("LVGBY23E3LG000099");

@@ -39,4 +39,10 @@ public class TargetDelivery {
     private String traceId;
     private Instant createTime;
     private Instant updateTime;
+    /** 非持久化展示字段：客户端平台/唯一识别码/服务端平台 */
+    private Long clientPlatformId;
+    private String clientPlatformCode;
+    private String uniqueCode;
+    private String serverPlatformCode;
+    private String serverPlatformName;
 }

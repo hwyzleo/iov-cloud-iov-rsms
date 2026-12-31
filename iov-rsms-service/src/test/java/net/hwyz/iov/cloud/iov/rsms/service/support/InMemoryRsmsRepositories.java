@@ -290,6 +290,18 @@ public final class InMemoryRsmsRepositories {
         }
 
         @Override
+        public List<GbMessage> listByVinAndTypesAndSamplingRange(String vin, Collection<String> types, Instant start,
+                                                                 Instant end) {
+            return messages.values().stream().filter(m -> Objects.equals(vin, m.getVin()))
+                    .filter(m -> m.getSamplingTime() != null)
+                    .filter(m -> types == null || types.isEmpty() || (m.getMessageType() != null && types.contains(m.getMessageType())))
+                    .filter(m -> start == null || !m.getSamplingTime().isBefore(start))
+                    .filter(m -> end == null || !m.getSamplingTime().isAfter(end))
+                    .sorted(Comparator.comparing(GbMessage::getSamplingTime))
+                    .collect(Collectors.toList());
+        }
+
+        @Override
         public List<GbMessage> listByIds(List<String> messageIds) {
             if (messageIds == null) return List.of();
             return messageIds.stream().map(messages::get).filter(Objects::nonNull).collect(Collectors.toList());
@@ -595,6 +607,432 @@ public final class InMemoryRsmsRepositories {
         public List<AuditLog> listByObject(String objectType, String objectId) {
             return logs.stream().filter(l -> Objects.equals(objectType, l.getObjectType())
                     && Objects.equals(objectId, l.getObjectId())).collect(Collectors.toList());
+        }
+    }
+
+    // ======================= V2 新语义仓储（客户端平台/服务端平台/账号/登录历史/状态/命令/报告子项） =======================
+
+    public static class ServerPlatformRepo implements ServerPlatformRepository {
+        public final List<ServerPlatform> platforms = new ArrayList<>();
+        public final Map<String, PlatformCredential> credentials = new LinkedHashMap<>();
+        private final AtomicLong seq = new AtomicLong(1);
+
+        private boolean match(ServerPlatform p, ServerPlatformQuery q) {
+            if (Boolean.FALSE.equals(p.getRowValid())) return false;
+            if (q.getType() != null && !q.getType().equals(p.getType())) return false;
+            if (q.getEnabled() != null && !q.getEnabled().equals(p.getEnabled())) return false;
+            if (q.getAccessStatus() != null && !q.getAccessStatus().equalsIgnoreCase(p.getAccessStatus())) return false;
+            if (q.getKeyword() != null && !q.getKeyword().isBlank()) {
+                String kw = q.getKeyword().toLowerCase();
+                return has(p.getName(), kw) || has(p.getCode(), kw) || has(p.getUrl(), kw);
+            }
+            return true;
+        }
+
+        @Override
+        public PageSlice<ServerPlatform> page(ServerPlatformQuery query) {
+            List<ServerPlatform> list = list(query);
+            return InMemoryRsmsRepositories.page(list, query.getPageNum(), query.getPageSize());
+        }
+
+        @Override
+        public List<ServerPlatform> list(ServerPlatformQuery query) {
+            return platforms.stream().filter(p -> match(p, query)).collect(Collectors.toList());
+        }
+
+        @Override
+        public List<ServerPlatform> listOptions() {
+            return platforms.stream().filter(p -> !Boolean.FALSE.equals(p.getRowValid()))
+                    .collect(Collectors.toList());
+        }
+
+        @Override
+        public Optional<ServerPlatform> findById(Long id) {
+            return platforms.stream().filter(p -> !Boolean.FALSE.equals(p.getRowValid())
+                    && Objects.equals(p.getId(), id)).findFirst();
+        }
+
+        @Override
+        public Optional<ServerPlatform> findByCode(String code) {
+            return platforms.stream().filter(p -> !Boolean.FALSE.equals(p.getRowValid())
+                    && Objects.equals(p.getCode(), code)).findFirst();
+        }
+
+        @Override
+        public void insert(ServerPlatform platform) {
+            if (platform.getId() == null) platform.setId(seq.getAndIncrement());
+            if (platform.getRowVersion() == null) platform.setRowVersion(1);
+            if (platform.getRowValid() == null) platform.setRowValid(true);
+            platforms.add(platform);
+        }
+
+        @Override
+        public int update(ServerPlatform platform, int expectedRowVersion) {
+            Optional<ServerPlatform> opt = findById(platform.getId());
+            if (opt.isEmpty()) return 0;
+            ServerPlatform existing = opt.get();
+            int current = existing.getRowVersion() == null ? 1 : existing.getRowVersion();
+            if (current != expectedRowVersion) return 0;
+            ServerPlatform copy = new ServerPlatform();
+            org.springframework.beans.BeanUtils.copyProperties(platform, copy);
+            copy.setRowVersion(current + 1);
+            platforms.remove(existing);
+            platforms.add(copy);
+            org.springframework.beans.BeanUtils.copyProperties(copy, platform);
+            return 1;
+        }
+
+        @Override
+        public int softDelete(Long id, Instant now, String operator) {
+            Optional<ServerPlatform> opt = findById(id);
+            if (opt.isEmpty()) return 0;
+            opt.get().setRowValid(false);
+            opt.get().setUpdateTime(now);
+            opt.get().setUpdateBy(operator);
+            return 1;
+        }
+
+        @Override
+        public Optional<PlatformCredential> findCredentialByRef(String credentialRef) {
+            return Optional.ofNullable(credentials.get(credentialRef));
+        }
+
+        @Override
+        public void saveCredential(PlatformCredential credential) {
+            credentials.put(credential.getCredentialRef(), credential);
+        }
+    }
+
+    public static class ClientPlatformRepo implements ClientPlatformRepository {
+        public final List<ClientPlatform> platforms = new ArrayList<>();
+        private final AtomicLong seq = new AtomicLong(1);
+
+        private boolean match(ClientPlatform p, ClientPlatformQuery q) {
+            if (Boolean.FALSE.equals(p.getRowValid())) return false;
+            if (q.getServerPlatformCode() != null && !q.getServerPlatformCode().equals(p.getServerPlatformCode())) return false;
+            if (q.getUniqueCode() != null && !has(p.getUniqueCode(), q.getUniqueCode())) return false;
+            if (q.getEnable() != null && !q.getEnable().equals(p.getEnable())) return false;
+            if (q.getAccessStatus() != null && !q.getAccessStatus().equalsIgnoreCase(p.getAccessStatus())) return false;
+            if (q.getKeyword() != null && !q.getKeyword().isBlank()) {
+                String kw = q.getKeyword();
+                return has(p.getUniqueCode(), kw) || has(p.getHostname(), kw)
+                        || has(p.getServerPlatformCode(), kw) || has(p.getDescription(), kw);
+            }
+            return true;
+        }
+
+        @Override
+        public PageSlice<ClientPlatform> page(ClientPlatformQuery query) {
+            return InMemoryRsmsRepositories.page(list(query), query.getPageNum(), query.getPageSize());
+        }
+
+        @Override
+        public List<ClientPlatform> list(ClientPlatformQuery query) {
+            return platforms.stream().filter(p -> match(p, query)).collect(Collectors.toList());
+        }
+
+        @Override
+        public List<ClientPlatform> listAll() {
+            return platforms.stream().filter(p -> !Boolean.FALSE.equals(p.getRowValid())).collect(Collectors.toList());
+        }
+
+        @Override
+        public List<ClientPlatform> listByIds(Collection<Long> ids) {
+            if (ids == null) return List.of();
+            return platforms.stream().filter(p -> !Boolean.FALSE.equals(p.getRowValid()) && ids.contains(p.getId()))
+                    .collect(Collectors.toList());
+        }
+
+        @Override
+        public Optional<ClientPlatform> findById(Long id) {
+            return platforms.stream().filter(p -> !Boolean.FALSE.equals(p.getRowValid())
+                    && Objects.equals(p.getId(), id)).findFirst();
+        }
+
+        @Override
+        public Optional<ClientPlatform> findByServerAndUniqueCode(String serverPlatformCode, String uniqueCode) {
+            return platforms.stream().filter(p -> !Boolean.FALSE.equals(p.getRowValid())
+                    && Objects.equals(serverPlatformCode, p.getServerPlatformCode())
+                    && Objects.equals(uniqueCode, p.getUniqueCode())).findFirst();
+        }
+
+        @Override
+        public List<ClientPlatform> listByServerPlatformCode(String serverPlatformCode) {
+            return platforms.stream().filter(p -> !Boolean.FALSE.equals(p.getRowValid())
+                    && Objects.equals(serverPlatformCode, p.getServerPlatformCode())).collect(Collectors.toList());
+        }
+
+        @Override
+        public void insert(ClientPlatform platform) {
+            if (platform.getId() == null) platform.setId(seq.getAndIncrement());
+            if (platform.getRowVersion() == null) platform.setRowVersion(1);
+            if (platform.getRowValid() == null) platform.setRowValid(true);
+            platforms.add(platform);
+        }
+
+        @Override
+        public int update(ClientPlatform platform, int expectedRowVersion) {
+            Optional<ClientPlatform> opt = findById(platform.getId());
+            if (opt.isEmpty()) return 0;
+            ClientPlatform existing = opt.get();
+            int current = existing.getRowVersion() == null ? 1 : existing.getRowVersion();
+            if (current != expectedRowVersion) return 0;
+            ClientPlatform copy = new ClientPlatform();
+            org.springframework.beans.BeanUtils.copyProperties(platform, copy);
+            copy.setRowVersion(current + 1);
+            platforms.remove(existing);
+            platforms.add(copy);
+            org.springframework.beans.BeanUtils.copyProperties(copy, platform);
+            return 1;
+        }
+
+        @Override
+        public int softDelete(Long id, Instant now, String operator) {
+            Optional<ClientPlatform> opt = findById(id);
+            if (opt.isEmpty()) return 0;
+            opt.get().setRowValid(false);
+            opt.get().setUpdateTime(now);
+            opt.get().setUpdateBy(operator);
+            return 1;
+        }
+    }
+
+    public static class ClientAccount implements ClientPlatformAccountRepository {
+        public final List<ClientPlatformAccount> accounts = new ArrayList<>();
+        private final AtomicLong seq = new AtomicLong(1);
+
+        @Override
+        public List<ClientPlatformAccount> listByClientPlatformId(Long clientPlatformId) {
+            return accounts.stream().filter(a -> !Boolean.FALSE.equals(a.getRowValid())
+                    && Objects.equals(clientPlatformId, a.getClientPlatformId()))
+                    .sorted(Comparator.comparing(a -> a.getSort() == null ? 99 : a.getSort()))
+                    .collect(Collectors.toList());
+        }
+
+        @Override
+        public List<ClientPlatformAccount> listEnabledByClientPlatformId(Long clientPlatformId) {
+            return listByClientPlatformId(clientPlatformId).stream()
+                    .filter(a -> Boolean.TRUE.equals(a.getEnable())).collect(Collectors.toList());
+        }
+
+        @Override
+        public Optional<ClientPlatformAccount> findById(Long id) {
+            return accounts.stream().filter(a -> !Boolean.FALSE.equals(a.getRowValid())
+                    && Objects.equals(id, a.getId())).findFirst();
+        }
+
+        @Override
+        public Optional<ClientPlatformAccount> findByUsername(Long clientPlatformId, String username) {
+            return accounts.stream().filter(a -> !Boolean.FALSE.equals(a.getRowValid())
+                    && Objects.equals(clientPlatformId, a.getClientPlatformId())
+                    && Objects.equals(username, a.getUsername())).findFirst();
+        }
+
+        @Override
+        public long countByClientPlatformId(Long clientPlatformId) {
+            return listByClientPlatformId(clientPlatformId).size();
+        }
+
+        @Override
+        public void insert(ClientPlatformAccount account) {
+            if (account.getId() == null) account.setId(seq.getAndIncrement());
+            if (account.getRowVersion() == null) account.setRowVersion(1);
+            if (account.getRowValid() == null) account.setRowValid(true);
+            accounts.add(account);
+        }
+
+        @Override
+        public int update(ClientPlatformAccount account, int expectedRowVersion) {
+            Optional<ClientPlatformAccount> opt = findById(account.getId());
+            if (opt.isEmpty()) return 0;
+            ClientPlatformAccount existing = opt.get();
+            int current = existing.getRowVersion() == null ? 1 : existing.getRowVersion();
+            if (current != expectedRowVersion) return 0;
+            ClientPlatformAccount copy = new ClientPlatformAccount();
+            org.springframework.beans.BeanUtils.copyProperties(account, copy);
+            copy.setRowVersion(current + 1);
+            accounts.remove(existing);
+            accounts.add(copy);
+            org.springframework.beans.BeanUtils.copyProperties(copy, account);
+            return 1;
+        }
+
+        @Override
+        public int softDelete(Long id, Instant now, String operator) {
+            Optional<ClientPlatformAccount> opt = findById(id);
+            if (opt.isEmpty()) return 0;
+            opt.get().setRowValid(false);
+            opt.get().setUpdateTime(now);
+            opt.get().setUpdateBy(operator);
+            return 1;
+        }
+    }
+
+    public static class ClientLoginHistory implements ClientPlatformLoginHistoryRepository {
+        public final List<ClientPlatformLoginHistory> histories = new ArrayList<>();
+        private final AtomicLong seq = new AtomicLong(1);
+
+        @Override
+        public void insert(ClientPlatformLoginHistory history) {
+            if (history.getId() == null) history.setId(seq.getAndIncrement());
+            histories.add(history);
+        }
+
+        @Override
+        public PageSlice<ClientPlatformLoginHistory> page(LoginHistoryQuery query) {
+            List<ClientPlatformLoginHistory> list = histories.stream()
+                    .filter(h -> query.getClientPlatformId() == null
+                            || Objects.equals(query.getClientPlatformId(), h.getClientPlatformId()))
+                    .sorted(Comparator.comparing(ClientPlatformLoginHistory::getLoginTime,
+                            Comparator.nullsLast(Comparator.reverseOrder())))
+                    .collect(Collectors.toList());
+            return InMemoryRsmsRepositories.page(list, query.getPageNum(), query.getPageSize());
+        }
+
+        @Override
+        public List<ClientPlatformLoginHistory> listByClientPlatformId(Long clientPlatformId) {
+            return histories.stream().filter(h -> Objects.equals(clientPlatformId, h.getClientPlatformId()))
+                    .collect(Collectors.toList());
+        }
+
+        @Override
+        public Optional<ClientPlatformLoginHistory> findLatestByClientPlatformId(Long clientPlatformId) {
+            return histories.stream().filter(h -> Objects.equals(clientPlatformId, h.getClientPlatformId()))
+                    .max(Comparator.comparing(ClientPlatformLoginHistory::getLoginTime,
+                            Comparator.nullsFirst(Comparator.naturalOrder())));
+        }
+
+        @Override
+        public void update(ClientPlatformLoginHistory history) {
+            histories.removeIf(h -> Objects.equals(h.getId(), history.getId()));
+            histories.add(history);
+        }
+    }
+
+    public static class ClientState implements ClientPlatformStateRepository {
+        public final Map<Long, ClientPlatformState> states = new LinkedHashMap<>();
+
+        @Override
+        public Optional<ClientPlatformState> findByClientPlatformId(Long clientPlatformId) {
+            return Optional.ofNullable(states.get(clientPlatformId));
+        }
+
+        @Override
+        public List<ClientPlatformState> listAll() {
+            return new ArrayList<>(states.values());
+        }
+
+        @Override
+        public void save(ClientPlatformState state) {
+            ClientPlatformState existing = states.get(state.getClientPlatformId());
+            if (existing == null) {
+                if (state.getRowVersion() == null) state.setRowVersion(1);
+                states.put(state.getClientPlatformId(), state);
+            } else {
+                int current = existing.getRowVersion() == null ? 1 : existing.getRowVersion();
+                state.setRowVersion(current + 1);
+                states.put(state.getClientPlatformId(), state);
+            }
+        }
+    }
+
+    public static class ClientCmd implements ClientPlatformCmdRepository {
+        public final List<ClientPlatformCmd> commands = new ArrayList<>();
+        private final AtomicLong seq = new AtomicLong(1);
+
+        @Override
+        public void insert(ClientPlatformCmd cmd) {
+            if (cmd.getId() == null) cmd.setId(seq.getAndIncrement());
+            if (cmd.getRowVersion() == null) cmd.setRowVersion(1);
+            commands.add(cmd);
+        }
+
+        @Override
+        public void update(ClientPlatformCmd cmd) {
+            commands.removeIf(c -> Objects.equals(c.getCommandId(), cmd.getCommandId()));
+            commands.add(cmd);
+        }
+
+        @Override
+        public Optional<ClientPlatformCmd> findById(Long id) {
+            return commands.stream().filter(c -> Objects.equals(c.getId(), id)).findFirst();
+        }
+
+        @Override
+        public Optional<ClientPlatformCmd> findByCommandId(String commandId) {
+            return commands.stream().filter(c -> Objects.equals(c.getCommandId(), commandId)).findFirst();
+        }
+
+        @Override
+        public PageSlice<ClientPlatformCmd> page(CommandQuery query) {
+            List<ClientPlatformCmd> list = commands.stream()
+                    .filter(c -> query.getClientPlatformId() == null
+                            || Objects.equals(query.getClientPlatformId(), c.getClientPlatformId()))
+                    .filter(c -> query.getStatus() == null || query.getStatus().equalsIgnoreCase(c.getStatus()))
+                    .filter(c -> query.getCmdType() == null || query.getCmdType().equalsIgnoreCase(c.getCmdType()))
+                    .collect(Collectors.toList());
+            return InMemoryRsmsRepositories.page(list, query.getPageNum(), query.getPageSize());
+        }
+
+        @Override
+        public List<ClientPlatformCmd> listRecentByClientPlatformId(Long clientPlatformId, int limit) {
+            return commands.stream().filter(c -> Objects.equals(clientPlatformId, c.getClientPlatformId()))
+                    .limit(Math.max(1, limit)).collect(Collectors.toList());
+        }
+
+        @Override
+        public List<ClientPlatformCmd> listByStatusAndTypes(String status, List<String> cmdTypes) {
+            return commands.stream().filter(c -> Objects.equals(status, c.getStatus()))
+                    .filter(c -> cmdTypes == null || cmdTypes.isEmpty() || cmdTypes.contains(c.getCmdType()))
+                    .collect(Collectors.toList());
+        }
+
+        @Override
+        public long countByClientPlatformId(Long clientPlatformId) {
+            return commands.stream().filter(c -> Objects.equals(clientPlatformId, c.getClientPlatformId())).count();
+        }
+    }
+
+    public static class ReportItem implements InspectionReportItemRepository {
+        public final List<InspectionReportItem> items = new ArrayList<>();
+        private final AtomicLong seq = new AtomicLong(1);
+
+        @Override
+        public List<InspectionReportItem> listByReportId(String reportId) {
+            return items.stream().filter(i -> !Boolean.FALSE.equals(i.getRowValid())
+                    && Objects.equals(reportId, i.getReportId())).collect(Collectors.toList());
+        }
+
+        @Override
+        public PageSlice<InspectionReportItem> page(ReportItemQuery query) {
+            List<InspectionReportItem> list = items.stream().filter(i -> query.getReportId() == null
+                    || Objects.equals(query.getReportId(), i.getReportId())).collect(Collectors.toList());
+            return InMemoryRsmsRepositories.page(list, query.getPageNum(), query.getPageSize());
+        }
+
+        @Override
+        public void insert(InspectionReportItem item) {
+            if (item.getId() == null) item.setId(seq.getAndIncrement());
+            if (item.getRowValid() == null) item.setRowValid(true);
+            if (item.getRowVersion() == null) item.setRowVersion(1);
+            items.add(item);
+        }
+
+        @Override
+        public int deleteByReportId(String reportId) {
+            int count = 0;
+            for (InspectionReportItem item : items) {
+                if (Objects.equals(reportId, item.getReportId()) && !Boolean.FALSE.equals(item.getRowValid())) {
+                    item.setRowValid(false);
+                    count++;
+                }
+            }
+            return count;
+        }
+
+        @Override
+        public long countByReportId(String reportId) {
+            return listByReportId(reportId).size();
         }
     }
 }

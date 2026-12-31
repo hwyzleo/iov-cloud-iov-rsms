@@ -71,16 +71,12 @@ public final class MonitoringPolicy {
     }
 
     /**
-     * 可测试的下高压判定条件（待终端/地方契约核验）：车辆状态 0x02 熄火 或 充电状态 0x04 充电完成。
+     * 下高压判定：GB/T 32960.3-2025 5.2.4 仅描述“行驶完成或充电完成下高压后”的监测/上报要求，
+     * 未在 7.2.4 数据项中定义显式下高压信号/字段（原实现以 vehicleStatus=0x02 或 chargingStatus=0x04
+     * 猜测已移除）。因此仅接受显式配置/信号/事件布尔标识（待终端/地方平台契约确认信号来源）。
      */
-    public static boolean isPowerDown(GbPacket packet) {
-        if (packet == null) return false;
-        InfoItem vehicle = packet.firstItemOfType(0x01);
-        if (vehicle == null) return false;
-        Object status = vehicle.getRawFields().get("vehicleStatus");
-        Object charging = vehicle.getRawFields().get("chargingStatus");
-        if (status instanceof Number n && n.intValue() == 0x02) return true;
-        return charging instanceof Number n && n.intValue() == 0x04;
+    public static boolean isPowerDown(Boolean explicitPowerDownSignal) {
+        return Boolean.TRUE.equals(explicitPowerDownSignal);
     }
 
     public static boolean hasBatteryVoltageOrTemperature(GbPacket packet) {

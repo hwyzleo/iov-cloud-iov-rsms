@@ -1,15 +1,21 @@
 package net.hwyz.iov.cloud.iov.rsms.service.application.service;
 
 import lombok.RequiredArgsConstructor;
+import net.hwyz.iov.cloud.iov.rsms.service.common.enums.ClientPlatformStateEnum;
 import net.hwyz.iov.cloud.iov.rsms.service.common.enums.DeliveryStatus;
-import net.hwyz.iov.cloud.iov.rsms.service.domain.model.PlatformTarget;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.model.ClientPlatform;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.model.ClientPlatformState;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.model.ResendTask;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.model.ServerPlatform;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.model.VehicleAccess;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.ClientPlatformRepository;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.ClientPlatformStateRepository;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.DeliveryRepository;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.MessageRepository;
-import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.PlatformRepository;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.ResendRepository;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.ServerPlatformRepository;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.VehicleRepository;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.query.ServerPlatformQuery;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.query.VehicleQuery;
 import net.hwyz.iov.cloud.iov.rsms.service.infrastructure.config.OpsProperties;
 import org.springframework.stereotype.Service;
@@ -22,48 +28,66 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 运维总览：平台连接状态、上报积压、失败率、车辆离线数、证书到期数、补报任务统计。
+ * 运维总览：客户端平台连接/会话状态、服务端平台配置、上报积压、失败率、车辆离线/会话、证书到期数、补报任务统计。
  */
 @Service
 @RequiredArgsConstructor
 public class OpsAppService {
 
-    private final PlatformRepository platformRepository;
+    private final ServerPlatformRepository serverPlatformRepository;
+    private final ClientPlatformRepository clientPlatformRepository;
+    private final ClientPlatformStateRepository stateRepository;
     private final VehicleRepository vehicleRepository;
     private final DeliveryRepository deliveryRepository;
     private final ResendRepository resendRepository;
     private final MessageRepository messageRepository;
+    private final VehicleSessionService vehicleSessionService;
     private final OpsProperties opsProperties;
 
     public Map<String, Object> overview() {
         Instant now = Instant.now();
-        List<PlatformTarget> platforms = platformRepository.listAllPlatforms();
-        long connected = platforms.stream().filter(p -> Boolean.TRUE.equals(p.getLastTestSuccess())
-                || p.getLastConnectedTime() != null).count();
+        List<ClientPlatform> clients = clientPlatformRepository.listAll();
+        List<ServerPlatform> servers = serverPlatformRepository.list(new ServerPlatformQuery());
+        Map<String, ServerPlatform> serverByCode = new LinkedHashMap<>();
+        for (ServerPlatform s : servers) serverByCode.put(s.getCode(), s);
+        Map<Long, ClientPlatformState> states = new LinkedHashMap<>();
+        for (ClientPlatformState state : stateRepository.listAll()) states.put(state.getClientPlatformId(), state);
+
+        long connected = 0;
         List<Map<String, Object>> platformViews = new ArrayList<>();
-        long certExpiring = 0L;
         Instant certThreshold = now.plus(Duration.ofDays(opsProperties.getCertificateExpiryDays()));
-        for (PlatformTarget p : platforms) {
+        long certExpiring = 0L;
+        for (ClientPlatform c : clients) {
+            ClientPlatformState state = states.get(c.getId());
+            boolean isConnected = state != null && ClientPlatformStateEnum.LOGGED_IN.name().equals(state.getState());
+            if (isConnected) connected++;
+            ServerPlatform server = serverByCode.get(c.getServerPlatformCode());
             Map<String, Object> view = new LinkedHashMap<>();
-            view.put("targetId", p.getTargetId());
-            view.put("name", p.getName());
-            view.put("code", p.getCode());
-            view.put("platformRole", p.getPlatformRole());
-            view.put("platformType", p.getPlatformType());
-            view.put("enabled", p.getEnabled());
-            view.put("accessStatus", p.getAccessStatus());
-            view.put("lastConnectedTime", p.getLastConnectedTime());
-            view.put("lastTestSuccess", p.getLastTestSuccess());
-            view.put("lastTestMessage", p.getLastTestMessage());
+            view.put("clientPlatformId", c.getId());
+            view.put("targetId", String.valueOf(c.getId()));
+            view.put("uniqueCode", c.getUniqueCode());
+            view.put("name", c.getHostname() != null ? c.getHostname() : c.getUniqueCode());
+            view.put("serverPlatformCode", c.getServerPlatformCode());
+            view.put("serverPlatformName", server == null ? null : server.getName());
+            view.put("enable", c.getEnable());
+            view.put("accessStatus", c.getAccessStatus());
+            view.put("sessionState", state == null ? ClientPlatformStateEnum.UNKNOWN.name() : state.getState());
+            view.put("remoteAddress", state == null ? null : state.getRemoteAddress());
+            view.put("lastConnectedTime", state == null ? c.getLastConnectedTime() : state.getConnectedAt());
+            view.put("lastHeartbeatAt", state == null ? null : state.getLastHeartbeatAt());
+            view.put("lastTestSuccess", c.getLastTestSuccess());
+            view.put("lastTestMessage", c.getLastTestMessage());
+            view.put("lastError", state == null ? null : state.getLastError());
             platformViews.add(view);
-            if (p.getCertExpireTime() != null && !p.getCertExpireTime().isAfter(certThreshold)) {
-                certExpiring++;
-            }
+            if (c.getCertExpireTime() != null && !c.getCertExpireTime().isAfter(certThreshold)) certExpiring++;
+        }
+        for (ServerPlatform s : servers) {
+            if (s.getCertExpireTime() != null && !s.getCertExpireTime().isAfter(certThreshold)) certExpiring++;
         }
         Map<String, Object> conn = new LinkedHashMap<>();
-        conn.put("total", platforms.size());
+        conn.put("total", clients.size());
         conn.put("connected", connected);
-        conn.put("disconnected", platforms.size() - connected);
+        conn.put("disconnected", clients.size() - connected);
         conn.put("platforms", platformViews);
 
         long backlog = deliveryRepository.countByStatusIn(List.of(DeliveryStatus.PENDING.name(),
@@ -97,6 +121,19 @@ public class OpsAppService {
         Map<String, Object> overview = new LinkedHashMap<>();
         overview.put("generatedAt", now);
         overview.put("platformConnectionStatus", conn);
+        overview.put("serverPlatforms", servers.stream().map(s -> {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", s.getId());
+            m.put("code", s.getCode());
+            m.put("name", s.getName());
+            m.put("type", s.getType());
+            m.put("protocol", s.getProtocol());
+            m.put("enabled", s.getEnabled());
+            m.put("runState", s.getRunState());
+            m.put("connectionCount", s.getConnectionCount());
+            return m;
+        }).toList());
+        overview.put("vehicleSessions", vehicleSessionService.list());
         overview.put("reportBacklog", backlog);
         overview.put("failureRate", failureRate);
         overview.put("totalDeliveries", totalDeliveries);

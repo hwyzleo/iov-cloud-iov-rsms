@@ -6,8 +6,8 @@ import net.hwyz.iov.cloud.iov.rsms.service.common.exception.RsmsException;
 import net.hwyz.iov.cloud.iov.rsms.service.common.util.IdGenerator;
 import net.hwyz.iov.cloud.iov.rsms.service.common.util.SensitiveDataMasker;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.model.PlatformCredential;
-import net.hwyz.iov.cloud.iov.rsms.service.domain.model.PlatformTarget;
-import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.PlatformRepository;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.model.ServerPlatform;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.ServerPlatformRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -21,7 +21,7 @@ import java.util.Optional;
 @RequiredArgsConstructor
 public class CredentialService {
 
-    private final PlatformRepository platformRepository;
+    private final ServerPlatformRepository platformRepository;
     private final CredentialCipher credentialCipher;
     private final AuditService auditService;
 
@@ -70,7 +70,7 @@ public class CredentialService {
         }
     }
 
-    public boolean isConfigured(PlatformTarget target) {
+    public boolean isConfigured(ServerPlatform target) {
         if (target == null) {
             return false;
         }
@@ -99,7 +99,7 @@ public class CredentialService {
                 .map(credentialCipher::decrypt);
     }
 
-    public void enrich(PlatformTarget target) {
+    public void enrich(ServerPlatform target) {
         if (target == null) {
             return;
         }

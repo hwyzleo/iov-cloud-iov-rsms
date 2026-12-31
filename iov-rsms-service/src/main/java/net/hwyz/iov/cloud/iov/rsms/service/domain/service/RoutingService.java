@@ -1,8 +1,9 @@
 package net.hwyz.iov.cloud.iov.rsms.service.domain.service;
 
 import net.hwyz.iov.cloud.iov.rsms.service.common.util.JsonUtils;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.model.ClientPlatform;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.model.GbMessage;
-import net.hwyz.iov.cloud.iov.rsms.service.domain.model.PlatformTarget;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.model.ServerPlatform;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.model.VehicleAccess;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.model.VehicleTarget;
 import org.springframework.stereotype.Component;
@@ -12,19 +13,22 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * 路由规则：按车辆准入/车辆范围/车辆-目标关联/消息映射/协议版本/启停/准入状态选出目标。
+ * 路由规则：车辆关联目标为客户端平台实例（numeric id 字符串），客户端平台绑定服务端平台（协议版本/URL/端口）。
+ * 过滤：车辆准入/有效期、目标关联、客户端平台启停+准入+车辆范围+消息映射、服务端平台存在/启用/可用/协议版本匹配。
  */
 @Component
 public class RoutingService {
 
-    public List<PlatformTarget> selectTargets(GbMessage message, VehicleAccess vehicle,
+    public List<ClientPlatform> selectTargets(GbMessage message, VehicleAccess vehicle,
                                               List<VehicleTarget> vehicleTargets,
-                                              List<PlatformTarget> candidates) {
-        List<PlatformTarget> selected = new ArrayList<>();
+                                              List<ClientPlatform> candidates,
+                                              List<ServerPlatform> serverPlatforms) {
+        List<ClientPlatform> selected = new ArrayList<>();
         if (message == null || vehicle == null || candidates == null) {
             return selected;
         }
@@ -35,28 +39,43 @@ public class RoutingService {
         if (!effective(vehicle.getEffectiveFrom(), vehicle.getEffectiveTo(), at)) {
             return selected;
         }
-        List<VehicleTarget> associations = vehicleTargets == null ? List.of() : vehicleTargets;
-        for (PlatformTarget target : candidates) {
-            if (target == null || !Boolean.TRUE.equals(target.getEnabled())) continue;
-            if (!"APPROVED".equalsIgnoreCase(target.getAccessStatus())) continue;
-            if (!StringUtils.hasText(target.getProtocolVersion())
-                    || !target.getProtocolVersion().equalsIgnoreCase(message.getProtocolVersion())) continue;
-            if (!associationAllows(target, associations, at)) continue;
-            if (!scopeMatches(target.getVehicleScope(), vehicle)) continue;
-            if (!mappingMatches(target.getMessageMapping(), message)) continue;
-            selected.add(target);
+        Map<String, ServerPlatform> servers = new HashMap<>();
+        if (serverPlatforms != null) {
+            for (ServerPlatform s : serverPlatforms) {
+                if (s != null && StringUtils.hasText(s.getCode()) && Boolean.TRUE.equals(s.getRowValid() == null ? Boolean.TRUE : s.getRowValid())) {
+                    servers.put(s.getCode(), s);
+                }
+            }
         }
-        selected.sort(Comparator.comparing(PlatformTarget::getTargetId, Comparator.nullsLast(String::compareTo)));
+        List<VehicleTarget> associations = vehicleTargets == null ? List.of() : vehicleTargets;
+        for (ClientPlatform client : candidates) {
+            if (client == null || !Boolean.TRUE.equals(client.getEnable())) continue;
+            if (client.getRowValid() != null && !client.getRowValid()) continue;
+            if (!"APPROVED".equalsIgnoreCase(client.getAccessStatus())) continue;
+            ServerPlatform server = servers.get(client.getServerPlatformCode());
+            if (server == null) continue;
+            if (server.getRowValid() != null && !server.getRowValid()) continue;
+            if (!Boolean.TRUE.equals(server.getEnabled())) continue;
+            if (StringUtils.hasText(server.getAccessStatus()) && !"APPROVED".equalsIgnoreCase(server.getAccessStatus())) continue;
+            if (!StringUtils.hasText(server.getProtocol())
+                    || !server.getProtocol().equalsIgnoreCase(message.getProtocolVersion())) continue;
+            if (!associationAllows(client, associations, at)) continue;
+            if (!scopeMatches(client.getVehicleScope(), vehicle)) continue;
+            if (!mappingMatches(client.getMessageMapping(), message)) continue;
+            selected.add(client);
+        }
+        selected.sort(Comparator.comparing(ClientPlatform::getId, Comparator.nullsLast(Long::compareTo)));
         return selected;
     }
 
-    private boolean associationAllows(PlatformTarget target, List<VehicleTarget> associations, Instant at) {
+    private boolean associationAllows(ClientPlatform client, List<VehicleTarget> associations, Instant at) {
         if (associations.isEmpty()) {
             return true;
         }
+        String clientId = String.valueOf(client.getId());
         for (VehicleTarget vt : associations) {
             if (vt == null || !Boolean.TRUE.equals(vt.getActive())) continue;
-            if (!target.getTargetId().equals(vt.getTargetId())) continue;
+            if (!clientId.equals(vt.getTargetId())) continue;
             if (StringUtils.hasText(vt.getAccessStatus()) && !"APPROVED".equalsIgnoreCase(vt.getAccessStatus())) {
                 continue;
             }
@@ -115,31 +134,24 @@ public class RoutingService {
         }
         if (parsed instanceof Map<?, ?> rawMap) {
             Map<String, Object> map = (Map<String, Object>) rawMap;
-            boolean hasRestriction = false;
             if (map.get("messageTypes") instanceof Collection<?> types) {
-                hasRestriction = true;
                 if (!(contains(types, type) || contains(types, "ALL"))) return false;
             }
             if (map.get("commandFlags") instanceof Collection<?> flags) {
-                hasRestriction = true;
                 if (!(contains(flags, String.valueOf(commandFlag))
                         || contains(flags, String.format("0x%02x", commandFlag)))) return false;
             }
             if (map.get("excludeMessageTypes") instanceof Collection<?> excluded) {
                 if (contains(excluded, type)) return false;
             }
-            if (type != null && map.containsKey(type)) {
-                hasRestriction = true;
-                if (!asBool(map.get(type))) return false;
-            }
+            if (type != null && map.containsKey(type) && !asBool(map.get(type))) return false;
             String flagKey = String.valueOf(commandFlag);
             String hexKey = String.format("0x%02x", commandFlag);
             if (map.containsKey(flagKey) || map.containsKey(hexKey)) {
-                hasRestriction = true;
                 Object v = map.containsKey(flagKey) ? map.get(flagKey) : map.get(hexKey);
                 if (!asBool(v)) return false;
             }
-            // 其他平台扩展映射键（adapter/simulate*/ack*）不构成消息类型限制
+            // 其他平台扩展映射键（adapter/simulate*/encryptionRule）不构成消息类型限制
             return true;
         }
         return true;

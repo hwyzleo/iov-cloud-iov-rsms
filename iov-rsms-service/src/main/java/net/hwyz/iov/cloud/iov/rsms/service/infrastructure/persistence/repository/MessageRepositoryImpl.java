@@ -16,6 +16,7 @@ import org.springframework.stereotype.Repository;
 import org.springframework.util.StringUtils;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
@@ -106,6 +107,18 @@ public class MessageRepositoryImpl implements MessageRepository {
         if (start != null) wrapper.ge("sampling_time", start);
         if (end != null) wrapper.le("sampling_time", end);
         wrapper.orderByAsc("sampling_time").orderByAsc("id");
+        return messageMapper.selectList(wrapper).stream().map(this::toDomain).collect(Collectors.toList());
+    }
+
+    @Override
+    public List<GbMessage> listByVinAndTypesAndSamplingRange(String vin, Collection<String> types, Instant start,
+                                                             Instant end) {
+        QueryWrapper<GbMessagePo> wrapper = new QueryWrapper<>();
+        wrapper.eq("vin", vin);
+        if (types != null && !types.isEmpty()) wrapper.in("message_type", types);
+        if (start != null) wrapper.ge("sampling_time", start);
+        if (end != null) wrapper.le("sampling_time", end);
+        wrapper.isNotNull("sampling_time").orderByAsc("sampling_time").orderByAsc("receive_time").orderByAsc("id");
         return messageMapper.selectList(wrapper).stream().map(this::toDomain).collect(Collectors.toList());
     }
 

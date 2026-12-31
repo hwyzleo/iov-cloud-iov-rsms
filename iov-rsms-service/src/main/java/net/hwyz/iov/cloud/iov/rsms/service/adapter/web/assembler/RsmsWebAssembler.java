@@ -1,23 +1,14 @@
 package net.hwyz.iov.cloud.iov.rsms.service.adapter.web.assembler;
 
 import net.hwyz.iov.cloud.iov.rsms.service.application.dto.result.AlarmDetail;
+import net.hwyz.iov.cloud.iov.rsms.service.application.dto.result.ClientPlatformSessionView;
 import net.hwyz.iov.cloud.iov.rsms.service.application.dto.result.MessageDetail;
 import net.hwyz.iov.cloud.iov.rsms.service.application.dto.result.ResendTaskDetail;
 import net.hwyz.iov.cloud.iov.rsms.service.application.dto.result.VehicleDetail;
+import net.hwyz.iov.cloud.iov.rsms.service.application.dto.result.VehicleTargetDetail;
+import net.hwyz.iov.cloud.iov.rsms.service.application.service.VehicleSessionService;
 import net.hwyz.iov.cloud.iov.rsms.service.common.util.JsonUtils;
-import net.hwyz.iov.cloud.iov.rsms.service.domain.model.AlarmEvent;
-import net.hwyz.iov.cloud.iov.rsms.service.domain.model.AlarmHandling;
-import net.hwyz.iov.cloud.iov.rsms.service.domain.model.AuditLog;
-import net.hwyz.iov.cloud.iov.rsms.service.domain.model.GbMessage;
-import net.hwyz.iov.cloud.iov.rsms.service.domain.model.InspectionReport;
-import net.hwyz.iov.cloud.iov.rsms.service.domain.model.MessageAnomaly;
-import net.hwyz.iov.cloud.iov.rsms.service.domain.model.MonitoringWindow;
-import net.hwyz.iov.cloud.iov.rsms.service.domain.model.PlatformTarget;
-import net.hwyz.iov.cloud.iov.rsms.service.domain.model.ResendTask;
-import net.hwyz.iov.cloud.iov.rsms.service.domain.model.ResendTaskItem;
-import net.hwyz.iov.cloud.iov.rsms.service.domain.model.TargetDelivery;
-import net.hwyz.iov.cloud.iov.rsms.service.domain.model.VehicleAccess;
-import net.hwyz.iov.cloud.iov.rsms.service.domain.model.VehicleHistory;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.model.*;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -25,46 +16,178 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Web 响应装配（字段名与共享契约保持一致；敏感凭据仅输出 credentialConfigured/credentialMasked）。
+ * Web 响应装配（字段名与共享契约 §3 保持一致；敏感凭据/密码/密钥只写不读，仅输出配置/脱敏标记）。
  */
 public final class RsmsWebAssembler {
 
     private RsmsWebAssembler() {
     }
 
-    public static Map<String, Object> platformView(PlatformTarget t) {
+    // ---------------- server platform ----------------
+
+    public static Map<String, Object> serverPlatformView(ServerPlatform p) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("id", t.getTargetId());
-        m.put("targetId", t.getTargetId());
-        m.put("name", t.getName());
-        m.put("code", t.getCode());
-        m.put("platformRole", t.getPlatformRole());
-        m.put("platformType", t.getPlatformType());
-        m.put("regionCode", t.getRegionCode());
-        m.put("protocolVersion", t.getProtocolVersion());
-        m.put("endpointUrl", t.getEndpointUrl());
-        m.put("username", t.getUsername());
-        m.put("credentialConfigured", Boolean.TRUE.equals(t.getCredentialConfigured()));
-        m.put("credentialMasked", t.getCredentialMasked());
-        m.put("connectionParams", t.getConnectionParams());
-        m.put("networkParams", t.getNetworkParams());
-        m.put("securityParams", t.getSecurityParams());
-        m.put("vehicleScope", t.getVehicleScope());
-        m.put("messageMapping", t.getMessageMapping());
-        m.put("accessStatus", t.getAccessStatus());
-        m.put("enabled", t.getEnabled());
-        m.put("lastTestTime", t.getLastTestTime());
-        m.put("lastTestSuccess", t.getLastTestSuccess());
-        m.put("lastTestMessage", t.getLastTestMessage());
-        m.put("lastConnectedTime", t.getLastConnectedTime());
-        m.put("certExpireTime", t.getCertExpireTime());
-        m.put("rowVersion", t.getRowVersion());
-        m.put("createTime", t.getCreateTime());
-        m.put("updateTime", t.getUpdateTime());
-        m.put("createBy", t.getCreateBy());
-        m.put("updateBy", t.getUpdateBy());
+        m.put("id", p.getId());
+        m.put("code", p.getCode());
+        m.put("name", p.getName());
+        m.put("type", p.getType());
+        m.put("typeName", p.getTypeName());
+        m.put("url", p.getUrl());
+        m.put("port", p.getPort());
+        m.put("protocol", p.getProtocol());
+        m.put("readWriteSync", p.getReadWriteSync());
+        m.put("heartbeat", p.getHeartbeat());
+        m.put("description", p.getDescription());
+        m.put("enabled", p.getEnabled());
+        m.put("accessStatus", p.getAccessStatus());
+        m.put("runState", p.getRunState());
+        m.put("connectionCount", p.getConnectionCount());
+        m.put("lastTestTime", p.getLastTestTime());
+        m.put("lastTestSuccess", p.getLastTestSuccess());
+        m.put("lastTestMessage", p.getLastTestMessage());
+        m.put("lastConnectedTime", p.getLastConnectedTime());
+        m.put("certExpireTime", p.getCertExpireTime());
+        m.put("credentialRef", p.getCredentialRef());
+        m.put("credentialConfigured", Boolean.TRUE.equals(p.getCredentialConfigured()));
+        m.put("credentialMasked", p.getCredentialMasked());
+        m.put("connectionParams", p.getConnectionParams());
+        m.put("networkParams", p.getNetworkParams());
+        m.put("securityParams", p.getSecurityParams());
+        m.put("rowVersion", p.getRowVersion());
+        m.put("createTime", p.getCreateTime());
+        m.put("updateTime", p.getUpdateTime());
         return m;
     }
+
+    public static Map<String, Object> serverPlatformOptionView(ServerPlatform p) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", p.getId());
+        m.put("code", p.getCode());
+        m.put("name", p.getName());
+        m.put("type", p.getType());
+        m.put("url", p.getUrl());
+        m.put("port", p.getPort());
+        m.put("protocol", p.getProtocol());
+        m.put("enabled", p.getEnabled());
+        return m;
+    }
+
+    // ---------------- client platform ----------------
+
+    public static Map<String, Object> clientPlatformView(ClientPlatform c) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", c.getId());
+        m.put("serverPlatformCode", c.getServerPlatformCode());
+        m.put("serverPlatformName", c.getServerPlatformName());
+        m.put("uniqueCode", c.getUniqueCode());
+        m.put("collectFrequency", c.getCollectFrequency());
+        m.put("reportFrequency", c.getReportFrequency());
+        m.put("encryptType", c.getEncryptType());
+        m.put("encryptTypeName", c.getEncryptTypeName());
+        m.put("encryptKeyConfigured", Boolean.TRUE.equals(c.getEncryptKeyConfigured()));
+        m.put("encryptKeyMasked", c.getEncryptKeyMasked());
+        m.put("enable", c.getEnable());
+        m.put("hostname", c.getHostname());
+        m.put("description", c.getDescription());
+        m.put("vehicleScope", c.getVehicleScope());
+        m.put("messageMapping", c.getMessageMapping());
+        m.put("accessStatus", c.getAccessStatus());
+        m.put("lastTestTime", c.getLastTestTime());
+        m.put("lastTestSuccess", c.getLastTestSuccess());
+        m.put("lastTestMessage", c.getLastTestMessage());
+        m.put("lastConnectedTime", c.getLastConnectedTime());
+        m.put("certExpireTime", c.getCertExpireTime());
+        m.put("sessionState", c.getSessionState());
+        m.put("session", c.getSession() == null ? null : clientPlatformStateView(c.getSession()));
+        m.put("accountCount", c.getAccountCount());
+        m.put("rowVersion", c.getRowVersion());
+        m.put("createTime", c.getCreateTime());
+        m.put("updateTime", c.getUpdateTime());
+        return m;
+    }
+
+    public static Map<String, Object> clientPlatformStateView(ClientPlatformState s) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", s.getId());
+        m.put("clientPlatformId", s.getClientPlatformId());
+        m.put("state", s.getState());
+        m.put("sessionId", s.getSessionId());
+        m.put("remoteAddress", s.getRemoteAddress());
+        m.put("connectedAt", s.getConnectedAt());
+        m.put("lastHeartbeatAt", s.getLastHeartbeatAt());
+        m.put("lastLoginSn", s.getLastLoginSn());
+        m.put("failureCount", s.getFailureCount());
+        m.put("nextRetryAt", s.getNextRetryAt());
+        m.put("lastError", s.getLastError());
+        return m;
+    }
+
+    public static Map<String, Object> accountView(ClientPlatformAccount a) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", a.getId());
+        m.put("clientPlatformId", a.getClientPlatformId());
+        m.put("username", a.getUsername());
+        m.put("passwordConfigured", Boolean.TRUE.equals(a.getPasswordConfigured()));
+        m.put("useLimit", a.getUseLimit());
+        m.put("enable", a.getEnable());
+        m.put("sort", a.getSort());
+        m.put("description", a.getDescription());
+        m.put("rowVersion", a.getRowVersion());
+        m.put("createTime", a.getCreateTime());
+        m.put("updateTime", a.getUpdateTime());
+        return m;
+    }
+
+    public static Map<String, Object> loginHistoryView(ClientPlatformLoginHistory h) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", h.getId());
+        m.put("clientPlatformId", h.getClientPlatformId());
+        m.put("username", h.getUsername());
+        m.put("hostname", h.getHostname());
+        m.put("loginTime", h.getLoginTime());
+        m.put("loginSn", h.getLoginSn());
+        m.put("loginResult", h.getLoginResult());
+        m.put("failureReason", h.getFailureReason());
+        m.put("failureCount", h.getFailureCount());
+        m.put("logoutTime", h.getLogoutTime());
+        m.put("description", h.getDescription());
+        return m;
+    }
+
+    public static Map<String, Object> commandView(ClientPlatformCmd c) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", c.getId());
+        m.put("commandId", c.getCommandId());
+        m.put("clientPlatformId", c.getClientPlatformId());
+        m.put("cmdType", c.getCmdType());
+        m.put("payload", c.getPayload());
+        m.put("status", c.getStatus());
+        m.put("sentAt", c.getSentAt());
+        m.put("ackAt", c.getAckAt());
+        m.put("retryCount", c.getRetryCount());
+        m.put("error", c.getError());
+        m.put("traceId", c.getTraceId());
+        m.put("createTime", c.getCreateTime());
+        return m;
+    }
+
+    public static Map<String, Object> sessionView(ClientPlatformSessionView s) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("clientPlatformId", s.getClientPlatformId());
+        m.put("state", s.getState());
+        m.put("sessionId", s.getSessionId());
+        m.put("remoteAddress", s.getRemoteAddress());
+        m.put("connectedAt", s.getConnectedAt());
+        m.put("lastHeartbeatAt", s.getLastHeartbeatAt());
+        m.put("lastLoginSn", s.getLastLoginSn());
+        m.put("failureCount", s.getFailureCount());
+        m.put("nextRetryAt", s.getNextRetryAt());
+        m.put("lastError", s.getLastError());
+        m.put("commands", s.getCommands().stream().map(RsmsWebAssembler::commandView).toList());
+        return m;
+    }
+
+    // ---------------- vehicle ----------------
 
     public static Map<String, Object> vehicleView(VehicleAccess v) {
         Map<String, Object> m = new LinkedHashMap<>();
@@ -98,23 +221,50 @@ public final class RsmsWebAssembler {
     public static Map<String, Object> vehicleDetailView(VehicleDetail detail) {
         Map<String, Object> m = vehicleView(detail.getVehicle());
         List<Map<String, Object>> targets = new ArrayList<>();
-        for (PlatformTarget target : detail.getTargets()) {
-            Map<String, Object> tm = new LinkedHashMap<>();
-            tm.put("targetId", target.getTargetId());
-            tm.put("name", target.getName());
-            tm.put("code", target.getCode());
-            tm.put("platformRole", target.getPlatformRole());
-            tm.put("platformType", target.getPlatformType());
-            tm.put("protocolVersion", target.getProtocolVersion());
-            tm.put("accessStatus", target.getAccessStatus());
-            tm.put("enabled", target.getEnabled());
-            tm.put("credentialConfigured", Boolean.TRUE.equals(target.getCredentialConfigured()));
-            tm.put("credentialMasked", target.getCredentialMasked());
-            targets.add(tm);
+        for (VehicleTargetDetail target : detail.getTargets()) {
+            targets.add(vehicleTargetView(target));
         }
         m.put("targets", targets);
         m.put("targetIds", targets.stream().map(t -> t.get("targetId")).toList());
+        m.put("clientPlatformIds", targets.stream().map(t -> t.get("clientPlatformId")).toList());
+        m.put("session", detail.getSession() == null ? null : vehicleSessionView(detail.getSession()));
         m.put("history", detail.getHistory().stream().map(RsmsWebAssembler::historyView).toList());
+        return m;
+    }
+
+    public static Map<String, Object> vehicleTargetView(VehicleTargetDetail t) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("clientPlatformId", t.getClientPlatformId());
+        m.put("clientPlatformCode", t.getClientPlatformCode());
+        m.put("uniqueCode", t.getUniqueCode());
+        m.put("serverPlatformCode", t.getServerPlatformCode());
+        m.put("serverPlatformName", t.getServerPlatformName());
+        m.put("protocolVersion", t.getProtocolVersion());
+        m.put("accessStatus", t.getAccessStatus());
+        m.put("active", t.getActive());
+        m.put("enabled", t.getEnabled());
+        m.put("effectiveFrom", t.getEffectiveFrom());
+        m.put("effectiveTo", t.getEffectiveTo());
+        m.put("targetId", t.getTargetId());
+        return m;
+    }
+
+    public static Map<String, Object> vehicleSessionView(VehicleSessionService.VehicleSession s) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("vin", s.getVin());
+        m.put("sessionId", s.getSessionId());
+        m.put("deviceId", s.getDeviceId());
+        m.put("traceId", s.getTraceId());
+        m.put("status", s.getStatus());
+        m.put("connectedAt", s.getConnectedAt());
+        m.put("lastHeartbeatAt", s.getLastHeartbeatAt());
+        m.put("lastMessageAt", s.getLastMessageAt());
+        m.put("lastLoginAt", s.getLastLoginAt());
+        m.put("lastLogoutAt", s.getLastLogoutAt());
+        m.put("failureCount", s.getFailureCount());
+        m.put("kickedCount", s.getKickedCount());
+        m.put("lastMessageType", s.getLastMessageType());
+        m.put("lastMessageId", s.getLastMessageId());
         return m;
     }
 
@@ -131,6 +281,8 @@ public final class RsmsWebAssembler {
         m.put("createTime", h.getCreateTime());
         return m;
     }
+
+    // ---------------- message ----------------
 
     public static Map<String, Object> messageSummaryView(GbMessage msg) {
         Map<String, Object> m = new LinkedHashMap<>();
@@ -219,6 +371,19 @@ public final class RsmsWebAssembler {
         m.put("resendTaskId", d.getResendTaskId());
         m.put("targetId", d.getTargetId());
         m.put("targetName", d.getTargetName());
+        Long clientPlatformId = d.getClientPlatformId();
+        if (clientPlatformId == null) {
+            try {
+                clientPlatformId = Long.parseLong(d.getTargetId());
+            } catch (RuntimeException ignored) {
+                // legacy non-numeric
+            }
+        }
+        m.put("clientPlatformId", clientPlatformId);
+        m.put("clientPlatformCode", d.getClientPlatformCode());
+        m.put("uniqueCode", d.getUniqueCode());
+        m.put("serverPlatformCode", d.getServerPlatformCode());
+        m.put("serverPlatformName", d.getServerPlatformName());
         m.put("vin", d.getVin());
         m.put("deliveryKind", d.getDeliveryKind());
         m.put("status", d.getStatus());
@@ -237,6 +402,8 @@ public final class RsmsWebAssembler {
         m.put("updateTime", d.getUpdateTime());
         return m;
     }
+
+    // ---------------- resend ----------------
 
     public static Map<String, Object> resendTaskView(ResendTask t) {
         Map<String, Object> m = new LinkedHashMap<>();
@@ -293,6 +460,8 @@ public final class RsmsWebAssembler {
         return m;
     }
 
+    // ---------------- alarm ----------------
+
     public static Map<String, Object> alarmSummaryView(AlarmEvent a) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", a.getId());
@@ -339,6 +508,7 @@ public final class RsmsWebAssembler {
                 .map(RsmsWebAssembler::messageSummaryView).toList());
         m.put("monitoringWindows", detail.getMonitoringWindows().stream()
                 .map(RsmsWebAssembler::monitoringWindowView).toList());
+        m.put("deliveries", detail.getDeliveries().stream().map(RsmsWebAssembler::deliveryView).toList());
         return m;
     }
 
@@ -377,6 +547,8 @@ public final class RsmsWebAssembler {
         return m;
     }
 
+    // ---------------- report ----------------
+
     public static Map<String, Object> reportView(InspectionReport r) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", r.getId());
@@ -391,10 +563,31 @@ public final class RsmsWebAssembler {
         m.put("defects", r.getDefects());
         m.put("reportFile", r.getReportFile());
         m.put("reportType", r.getReportType());
+        m.put("itemCount", r.getItemCount() == null ? (r.getItems() == null ? 0 : r.getItems().size()) : r.getItemCount());
+        if (r.getItems() != null) {
+            m.put("items", r.getItems().stream().map(RsmsWebAssembler::reportItemView).toList());
+        }
         m.put("createTime", r.getCreateTime());
         m.put("updateTime", r.getUpdateTime());
         m.put("createBy", r.getCreateBy());
         m.put("updateBy", r.getUpdateBy());
+        return m;
+    }
+
+    public static Map<String, Object> reportItemView(InspectionReportItem i) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", i.getId());
+        m.put("reportId", i.getReportId());
+        m.put("itemCategory", i.getItemCategory());
+        m.put("itemType", i.getItemType());
+        m.put("itemCode", i.getItemCode());
+        m.put("totalDataCount", i.getTotalDataCount());
+        m.put("errorDataCount", i.getErrorDataCount());
+        m.put("totalVehicleCount", i.getTotalVehicleCount());
+        m.put("errorVehicleCount", i.getErrorVehicleCount());
+        m.put("description", i.getDescription());
+        m.put("createTime", i.getCreateTime());
+        m.put("updateTime", i.getUpdateTime());
         return m;
     }
 

@@ -24,6 +24,17 @@
             <artifactId>iov-rsms-api</artifactId>
             <version>${rsms.version}</version>
         </dependency>
+        <dependency>
+            <groupId>net.hwyz.iov.cloud.iov</groupId>
+            <artifactId>iov-rsms-protocol</artifactId>
+            <version>${rsms.version}</version>
+        </dependency>
+        <!-- P1 国密算法（SM2/SM4；RSA/AES 使用 JDK 内置） -->
+        <dependency>
+            <groupId>org.bouncycastle</groupId>
+            <artifactId>bcprov-jdk18on</artifactId>
+            <version>1.78.1</version>
+        </dependency>
 
         <!-- 框架: MySQL -->
         <dependency>

@@ -13,6 +13,7 @@ import net.hwyz.iov.cloud.iov.rsms.service.domain.model.TargetDelivery;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.protocol.GbPacket;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.protocol.InfoItem;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.AlarmRepository;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.MessageRepository;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.service.MonitoringPolicy;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -32,6 +33,7 @@ import java.util.Map;
 public class AlarmService {
 
     private final AlarmRepository alarmRepository;
+    private final MessageRepository messageRepository;
 
     public List<AlarmEvent> processMessage(GbMessage message, GbPacket packet, String beforeSnapshotJson) {
         List<AlarmEvent> changed = new ArrayList<>();
@@ -46,6 +48,8 @@ public class AlarmService {
         if (!MonitoringPolicy.hasAlarmItem(packet)) {
             return changed;
         }
+        // 报警前 30s 数据按历史时间窗 occurredTime-30s ~ occurredTime 查询 rsms_message（不取最近一条 derivedJson）
+        String beforeWindowJson = buildBeforeWindowJson(message.getVin(), sampleTime);
         InfoItem alarmItem = MonitoringPolicy.alarmItem(packet);
         int level = MonitoringPolicy.effectiveAlarmLevel(packet);
         boolean thermal = MonitoringPolicy.thermalEvent(packet);
@@ -86,23 +90,49 @@ public class AlarmService {
         }
         if (level > 0) {
             String type = thermal ? AlarmType.THERMAL_EVENT.name() : AlarmType.HIGHEST_LEVEL.name();
-            AlarmEvent event = upsertAlarm(vin, type, level, sampleTime, beforeSnapshotJson, afterSnapshot,
+            AlarmEvent event = upsertAlarm(vin, type, level, sampleTime, beforeWindowJson, afterSnapshot,
                     messageId, flags, activeBits, thermal ? null : faultCodes, packet, message.getTraceId());
             changed.add(event);
         }
         if (flags != 0L) {
             AlarmEvent general = upsertAlarm(vin, AlarmType.GENERAL_FLAG.name(), Math.max(1, level), sampleTime,
-                    beforeSnapshotJson, afterSnapshot, messageId, flags, activeBits, faultCodes, packet,
+                    beforeWindowJson, afterSnapshot, messageId, flags, activeBits, faultCodes, packet,
                     message.getTraceId());
             changed.add(general);
         }
         if (!isEmptyFaults(faultCodes)) {
             AlarmEvent fault = upsertAlarm(vin, AlarmType.FAULT_LIST.name(), Math.max(1, level), sampleTime,
-                    beforeSnapshotJson, afterSnapshot, messageId, flags, activeBits, faultCodes, packet,
+                    beforeWindowJson, afterSnapshot, messageId, flags, activeBits, faultCodes, packet,
                     message.getTraceId());
             changed.add(fault);
         }
         return changed;
+    }
+
+    private String buildBeforeWindowJson(String vin, Instant occurredTime) {
+        if (messageRepository == null || vin == null || occurredTime == null) {
+            return "[]";
+        }
+        List<GbMessage> prior = messageRepository.listByVinAndSamplingRange(vin,
+                occurredTime.minusSeconds(MonitoringPolicy.PRE_ALARM_SECONDS), occurredTime);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (prior != null) {
+            for (GbMessage m : prior) {
+                if (m == null || m.getSamplingTime() == null) continue;
+                if (m.getSamplingTime().isBefore(occurredTime.minusSeconds(MonitoringPolicy.PRE_ALARM_SECONDS))
+                        || m.getSamplingTime().isAfter(occurredTime)) continue;
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("messageId", m.getMessageId());
+                row.put("samplingTime", m.getSamplingTime());
+                row.put("receiveTime", m.getReceiveTime());
+                row.put("messageType", m.getMessageType());
+                row.put("protocolVersion", m.getProtocolVersion());
+                row.put("derivedFields", JsonUtils.parseObject(m.getDerivedFieldsJson()));
+                row.put("rawFields", JsonUtils.parseObject(m.getRawFieldsJson()));
+                rows.add(row);
+            }
+        }
+        return JsonUtils.toJson(rows);
     }
 
     private AlarmEvent upsertAlarm(String vin, String type, int level, Instant sampleTime, String beforeJson,
@@ -225,6 +255,14 @@ public class AlarmService {
     }
 
     public List<MonitoringWindow> processMonitoring(GbMessage message, GbPacket packet) {
+        return processMonitoring(message, packet, null);
+    }
+
+    /**
+     * @param explicitPowerDownSignal 显式下高压事件/信号（协议 5.2.4 无显式字段，禁止从 vehicleStatus/chargingStatus 猜测）
+     */
+    public List<MonitoringWindow> processMonitoring(GbMessage message, GbPacket packet,
+                                                    Boolean explicitPowerDownSignal) {
         List<MonitoringWindow> changed = new ArrayList<>();
         if (message == null || packet == null || packet.getSamplingTime() == null || message.getVin() == null) {
             return changed;
@@ -235,7 +273,7 @@ public class AlarmService {
         int alarmLevel = MonitoringPolicy.effectiveAlarmLevel(packet);
 
         MonitoringWindow lowVoltage = alarmRepository.findOpenWindow(vin, "LOW_VOLTAGE_1H").orElse(null);
-        if (MonitoringPolicy.isPowerDown(packet) && lowVoltage == null) {
+        if (MonitoringPolicy.isPowerDown(explicitPowerDownSignal) && lowVoltage == null) {
             lowVoltage = MonitoringWindow.builder()
                     .windowId(IdGenerator.next("MW"))
                     .vin(vin)

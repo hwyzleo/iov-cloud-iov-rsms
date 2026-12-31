@@ -3,10 +3,13 @@ package net.hwyz.iov.cloud.iov.rsms.service.application.service;
 import lombok.RequiredArgsConstructor;
 import net.hwyz.iov.cloud.iov.rsms.api.error.RsmsErrorCode;
 import net.hwyz.iov.cloud.iov.rsms.service.application.dto.cmd.ReportCommand;
+import net.hwyz.iov.cloud.iov.rsms.service.application.dto.cmd.ReportItemCommand;
 import net.hwyz.iov.cloud.iov.rsms.service.common.enums.ReportType;
 import net.hwyz.iov.cloud.iov.rsms.service.common.exception.RsmsException;
 import net.hwyz.iov.cloud.iov.rsms.service.common.util.IdGenerator;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.model.InspectionReport;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.model.InspectionReportItem;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.InspectionReportItemRepository;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.PageSlice;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.ReportRepository;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.query.ReportQuery;
@@ -30,16 +33,25 @@ import java.util.Map;
 public class ReportAppService {
 
     private final ReportRepository reportRepository;
+    private final InspectionReportItemRepository reportItemRepository;
     private final AuditService auditService;
     private final OpsProperties opsProperties;
 
     public PageSlice<InspectionReport> list(ReportQuery query) {
-        return reportRepository.page(query);
+        PageSlice<InspectionReport> page = reportRepository.page(query);
+        for (InspectionReport report : page.getRecords()) {
+            report.setItemCount((int) reportItemRepository.countByReportId(report.getReportId()));
+        }
+        return page;
     }
 
     public InspectionReport detail(String id) {
-        return reportRepository.findById(id)
+        InspectionReport report = reportRepository.findById(id)
                 .orElseThrow(() -> new RsmsException(RsmsErrorCode.NOT_FOUND, "检测报告不存在: " + id));
+        List<InspectionReportItem> items = reportItemRepository.listByReportId(report.getReportId());
+        report.setItems(items);
+        report.setItemCount(items.size());
+        return report;
     }
 
     public InspectionReport create(ReportCommand command, String operator) {
@@ -64,6 +76,9 @@ public class ReportAppService {
                 .updateBy(operator)
                 .build();
         reportRepository.insert(report);
+        saveItems(report.getReportId(), command.getItems(), operator);
+        report.setItems(reportItemRepository.listByReportId(report.getReportId()));
+        report.setItemCount(report.getItems().size());
         auditService.success(operator, "REPORT_CREATE", "REPORT", report.getReportId(), null, report);
         return report;
     }
@@ -86,6 +101,12 @@ public class ReportAppService {
         existing.setUpdateTime(Instant.now());
         existing.setUpdateBy(operator);
         reportRepository.update(existing);
+        if (command.getItems() != null) {
+            reportItemRepository.deleteByReportId(id);
+            saveItems(id, command.getItems(), operator);
+        }
+        existing.setItems(reportItemRepository.listByReportId(id));
+        existing.setItemCount(existing.getItems().size());
         auditService.success(operator, "REPORT_UPDATE", "REPORT", id, before, existing);
         return existing;
     }
@@ -109,6 +130,31 @@ public class ReportAppService {
         audit.put("count", records.size());
         auditService.success(operator, "REPORT_EXPORT", "REPORT", null, null, audit);
         return records;
+    }
+
+    private void saveItems(String reportId, List<ReportItemCommand> items, String operator) {
+        if (items == null) return;
+        Instant now = Instant.now();
+        for (ReportItemCommand item : items) {
+            if (item == null) continue;
+            reportItemRepository.insert(InspectionReportItem.builder()
+                    .reportId(reportId)
+                    .itemCategory(trimToNull(item.getItemCategory()))
+                    .itemType(trimToNull(item.getItemType()))
+                    .itemCode(trimToNull(item.getItemCode()))
+                    .totalDataCount(item.getTotalDataCount() == null ? 0 : item.getTotalDataCount())
+                    .errorDataCount(item.getErrorDataCount() == null ? 0 : item.getErrorDataCount())
+                    .totalVehicleCount(item.getTotalVehicleCount() == null ? 0 : item.getTotalVehicleCount())
+                    .errorVehicleCount(item.getErrorVehicleCount() == null ? 0 : item.getErrorVehicleCount())
+                    .description(item.getDescription())
+                    .rowVersion(1)
+                    .createTime(now)
+                    .updateTime(now)
+                    .createBy(operator)
+                    .updateBy(operator)
+                    .rowValid(true)
+                    .build());
+        }
     }
 
     private void validate(ReportCommand command) {

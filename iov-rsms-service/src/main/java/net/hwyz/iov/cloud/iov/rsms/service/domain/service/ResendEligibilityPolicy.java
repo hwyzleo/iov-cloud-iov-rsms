@@ -1,8 +1,9 @@
 package net.hwyz.iov.cloud.iov.rsms.service.domain.service;
 
+import net.hwyz.iov.cloud.iov.rsms.service.domain.model.ClientPlatform;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.model.GbMessage;
-import net.hwyz.iov.cloud.iov.rsms.service.domain.model.PlatformTarget;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.model.ResendTaskItem;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.model.ServerPlatform;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.model.TargetDelivery;
 
 import java.time.Duration;
@@ -10,8 +11,7 @@ import java.time.Instant;
 import java.util.List;
 
 /**
- * 补报可补性判定（7d 内、原始报文存在、目标可用、未被确认/重复覆盖）。
- * 返回 null 表示可补；否则返回明确的不可补原因码。
+ * 补报可补性判定（7d 内、原始报文存在、客户端平台+绑定服务端平台可用、未被确认/重复覆盖）。
  */
 public final class ResendEligibilityPolicy {
 
@@ -31,7 +31,7 @@ public final class ResendEligibilityPolicy {
     private ResendEligibilityPolicy() {
     }
 
-    public static String evaluate(String vin, GbMessage message, PlatformTarget target,
+    public static String evaluate(String vin, GbMessage message, ClientPlatform client, ServerPlatform server,
                                   List<TargetDelivery> existingDeliveries,
                                   List<ResendTaskItem> existingItems, Instant now) {
         if (message == null) {
@@ -47,22 +47,29 @@ public final class ResendEligibilityPolicy {
         if (message.getRawPayload() == null || message.getRawPayload().length == 0) {
             return MISSING_RAW_PAYLOAD;
         }
-        if (target == null) {
+        if (client == null || server == null) {
             return TARGET_UNAVAILABLE;
         }
-        if (!Boolean.TRUE.equals(target.getEnabled()) || !"APPROVED".equalsIgnoreCase(target.getAccessStatus())) {
+        if (!Boolean.TRUE.equals(client.getEnable()) || !"APPROVED".equalsIgnoreCase(client.getAccessStatus())
+                || (client.getRowValid() != null && !client.getRowValid())) {
             return TARGET_UNAVAILABLE;
         }
-        if (message.getProtocolVersion() != null && target.getProtocolVersion() != null
-                && !message.getProtocolVersion().equalsIgnoreCase(target.getProtocolVersion())) {
+        if (!Boolean.TRUE.equals(server.getEnabled())
+                || (server.getRowValid() != null && !server.getRowValid())
+                || (server.getAccessStatus() != null && !"APPROVED".equalsIgnoreCase(server.getAccessStatus()))) {
+            return TARGET_UNAVAILABLE;
+        }
+        String targetId = String.valueOf(client.getId());
+        if (message.getProtocolVersion() != null && server.getProtocol() != null
+                && !message.getProtocolVersion().equalsIgnoreCase(server.getProtocol())) {
             return TARGET_PROTOCOL_MISMATCH;
         }
         if (existingDeliveries != null) {
             for (TargetDelivery d : existingDeliveries) {
-                if (target.getTargetId().equals(d.getTargetId()) && "ACKED".equals(d.getStatus())) {
+                if (targetId.equals(d.getTargetId()) && "ACKED".equals(d.getStatus())) {
                     return ALREADY_ACKED;
                 }
-                if (target.getTargetId().equals(d.getTargetId()) && "RESEND".equals(d.getDeliveryKind())
+                if (targetId.equals(d.getTargetId()) && "RESEND".equals(d.getDeliveryKind())
                         && ("SENT".equals(d.getStatus()) || "UNKNOWN".equals(d.getStatus()))) {
                     return DUPLICATE_RESEND;
                 }
@@ -71,7 +78,7 @@ public final class ResendEligibilityPolicy {
         if (existingItems != null) {
             for (ResendTaskItem item : existingItems) {
                 if (message.getMessageId().equals(item.getMessageId())
-                        && target.getTargetId().equals(item.getTargetId())
+                        && targetId.equals(item.getTargetId())
                         && ("SENT".equals(item.getStatus()) || "ACKED".equals(item.getStatus())
                         || "UNKNOWN".equals(item.getStatus()))) {
                     return DUPLICATE_RESEND;

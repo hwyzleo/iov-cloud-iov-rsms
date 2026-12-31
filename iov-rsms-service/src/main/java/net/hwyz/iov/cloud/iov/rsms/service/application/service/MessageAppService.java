@@ -4,13 +4,18 @@ import lombok.RequiredArgsConstructor;
 import net.hwyz.iov.cloud.iov.rsms.api.error.RsmsErrorCode;
 import net.hwyz.iov.cloud.iov.rsms.service.application.dto.result.MessageDetail;
 import net.hwyz.iov.cloud.iov.rsms.service.common.exception.RsmsException;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.model.ClientPlatform;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.model.GbMessage;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.model.ServerPlatform;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.model.TargetDelivery;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.model.ResendTask;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.model.ResendTaskItem;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.ClientPlatformRepository;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.DeliveryRepository;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.MessageRepository;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.PageSlice;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.ResendRepository;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.ServerPlatformRepository;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.query.MessageQuery;
 import net.hwyz.iov.cloud.iov.rsms.service.infrastructure.config.OpsProperties;
 import org.springframework.stereotype.Service;
@@ -31,6 +36,8 @@ public class MessageAppService {
 
     private final MessageRepository messageRepository;
     private final DeliveryRepository deliveryRepository;
+    private final ClientPlatformRepository clientPlatformRepository;
+    private final ServerPlatformRepository serverPlatformRepository;
     private final ResendRepository resendRepository;
     private final AuditService auditService;
     private final OpsProperties opsProperties;
@@ -52,10 +59,25 @@ public class MessageAppService {
         for (String taskId : taskIds) {
             resendRepository.findByTaskId(taskId).ifPresent(tasks::add);
         }
+        List<TargetDelivery> deliveries = deliveryRepository.listByMessageId(message.getMessageId());
+        for (TargetDelivery d : deliveries) {
+            try {
+                clientPlatformRepository.findById(Long.parseLong(d.getTargetId())).ifPresent(client -> {
+                    d.setClientPlatformId(client.getId());
+                    d.setClientPlatformCode(client.getUniqueCode());
+                    d.setUniqueCode(client.getUniqueCode());
+                    d.setServerPlatformCode(client.getServerPlatformCode());
+                    serverPlatformRepository.findByCode(client.getServerPlatformCode())
+                            .ifPresent(server -> d.setServerPlatformName(server.getName()));
+                });
+            } catch (RuntimeException ignored) {
+                // 兼容非 numeric 旧 target_id
+            }
+        }
         return MessageDetail.builder()
                 .message(message)
                 .anomalies(messageRepository.listAnomaliesByMessageId(message.getMessageId()))
-                .deliveries(deliveryRepository.listByMessageId(message.getMessageId()))
+                .deliveries(deliveries)
                 .resendTasks(tasks)
                 .build();
     }

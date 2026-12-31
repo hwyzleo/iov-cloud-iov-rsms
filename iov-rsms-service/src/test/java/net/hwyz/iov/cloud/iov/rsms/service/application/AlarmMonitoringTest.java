@@ -31,6 +31,9 @@ class AlarmMonitoringTest {
     private InMemoryRsmsRepositories.Alarm alarmRepo;
     private InMemoryRsmsRepositories.Message messageRepo;
     private InMemoryRsmsRepositories.Audit auditRepo;
+    private InMemoryRsmsRepositories.Delivery deliveryRepo;
+    private InMemoryRsmsRepositories.ServerPlatformRepo serverRepo;
+    private InMemoryRsmsRepositories.ClientPlatformRepo clientRepo;
     private AlarmService alarmService;
     private AlarmAppService alarmAppService;
     private final Gb32960Parser parser = new Gb32960Parser();
@@ -41,8 +44,12 @@ class AlarmMonitoringTest {
         alarmRepo = new InMemoryRsmsRepositories.Alarm();
         messageRepo = new InMemoryRsmsRepositories.Message();
         auditRepo = new InMemoryRsmsRepositories.Audit();
-        alarmService = new AlarmService(alarmRepo);
-        alarmAppService = new AlarmAppService(alarmRepo, messageRepo, new AuditService(auditRepo), new OpsProperties());
+        deliveryRepo = new InMemoryRsmsRepositories.Delivery();
+        serverRepo = new InMemoryRsmsRepositories.ServerPlatformRepo();
+        clientRepo = new InMemoryRsmsRepositories.ClientPlatformRepo();
+        alarmService = new AlarmService(alarmRepo, messageRepo);
+        alarmAppService = new AlarmAppService(alarmRepo, messageRepo, deliveryRepo, clientRepo, serverRepo,
+                new AuditService(auditRepo), new OpsProperties());
     }
 
     private record ParsedMsg(GbPacket packet, GbMessage message) {}
@@ -76,7 +83,8 @@ class AlarmMonitoringTest {
         assertEquals(2, highest.getLevel());
         assertEquals("OPEN", highest.getStatus());
         assertEquals(t1, highest.getOccurredTime());
-        assertEquals("{\"prev\":true}", highest.getBeforeDataJson());
+        assertTrue(highest.getBeforeDataJson().contains("MSG-1"));
+        assertTrue(highest.getBeforeDataJson().contains("samplingTime"));
         assertTrue(highest.getAfterDataJson().contains("ALARM"));
         assertEquals("MSG-1", highest.getMessageId());
         assertTrue(highest.getRelatedMessageIds().contains("MSG-1"));
@@ -163,9 +171,15 @@ class AlarmMonitoringTest {
     void lowVoltageWindow() {
         Instant t0 = TIME;
         ParsedMsg powerDown = message(t0, vehicle2025WithPowerDown(), minParallelVoltage2025(), batteryTemp2025());
-        assertTrue(MonitoringPolicy.isPowerDown(powerDown.packet()));
+        // 2025 5.2.4 无显式下高压字段：不得从 vehicleStatus=0x02/chargingStatus=0x04 猜测；仅显式信号/事件开启
+        assertFalse(MonitoringPolicy.isPowerDown(null));
+        assertFalse(MonitoringPolicy.isPowerDown(false));
+        assertTrue(MonitoringPolicy.isPowerDown(true));
         assertTrue(MonitoringPolicy.hasBatteryVoltageOrTemperature(powerDown.packet()));
-        List<MonitoringWindow> windows = alarmService.processMonitoring(powerDown.message(), powerDown.packet());
+        List<MonitoringWindow> noSignalWindows = alarmService.processMonitoring(powerDown.message(), powerDown.packet());
+        assertTrue(noSignalWindows.isEmpty());
+        assertTrue(alarmRepo.findOpenWindow(VIN2, "LOW_VOLTAGE_1H").isEmpty(), "无显式下高压信号不得开启窗口");
+        List<MonitoringWindow> windows = alarmService.processMonitoring(powerDown.message(), powerDown.packet(), true);
         MonitoringWindow opened = alarmRepo.findOpenWindow(VIN2, "LOW_VOLTAGE_1H").orElseThrow();
         assertEquals(t0, opened.getStartTime());
         assertEquals(t0.plusSeconds(3600), opened.getEndTime());
@@ -180,7 +194,7 @@ class AlarmMonitoringTest {
         // 59m30s~1h 内有一条电池数据 -> 覆盖满足
         Instant tFinal = t0.plusSeconds(3590);
         ParsedMsg finalMsg = message(tFinal, vehicle2025WithPowerDown(), minParallelVoltage2025(), batteryTemp2025());
-        alarmService.processMonitoring(finalMsg.message(), finalMsg.packet());
+        alarmService.processMonitoring(finalMsg.message(), finalMsg.packet(), true);
         MonitoringWindow updated = alarmRepo.findOpenWindow(VIN2, "LOW_VOLTAGE_1H").orElseThrow();
         assertEquals(2, updated.getActualSampleCount());
         assertTrue(updated.getCoverageSatisfied());
@@ -188,7 +202,7 @@ class AlarmMonitoringTest {
 
         // 超过 1h 窗口关闭，不再收集样本
         ParsedMsg afterEnd = message(t0.plusSeconds(3601), vehicle2025WithPowerDown(), minParallelVoltage2025());
-        alarmService.processMonitoring(afterEnd.message(), afterEnd.packet());
+        alarmService.processMonitoring(afterEnd.message(), afterEnd.packet(), true);
         assertTrue(alarmRepo.findOpenWindow(VIN2, "LOW_VOLTAGE_1H").isEmpty());
         assertTrue(alarmRepo.windows.stream().anyMatch(w -> "LOW_VOLTAGE_1H".equals(w.getKind()) && "CLOSED".equals(w.getStatus())));
         assertEquals(2, alarmRepo.samples.size());
@@ -204,10 +218,10 @@ class AlarmMonitoringTest {
     void lowVoltageAlarm34Window() {
         Instant t0 = TIME;
         ParsedMsg first = message(t0, vehicle2025WithPowerDown(), minParallelVoltage2025());
-        alarmService.processMonitoring(first.message(), first.packet());
+        alarmService.processMonitoring(first.message(), first.packet(), true);
         Instant alarmTime = t0.plusSeconds(10);
         ParsedMsg alarmMsg = message(alarmTime, vehicle2025WithPowerDown(), alarm2025(3, 0x2L));
-        alarmService.processMonitoring(alarmMsg.message(), alarmMsg.packet());
+        alarmService.processMonitoring(alarmMsg.message(), alarmMsg.packet(), true);
         MonitoringWindow window = alarmRepo.findOpenWindow(VIN2, "ALARM_3_4_LOW_VOLTAGE").orElseThrow();
         assertEquals(t0, window.getStartTime(), "以终端启动后第一帧作为故障时间点");
         assertEquals(t0.plusSeconds(30), window.getEndTime());
@@ -216,14 +230,14 @@ class AlarmMonitoringTest {
 
         // ≥1s 间隔内下一帧
         ParsedMsg next = message(t0.plusSeconds(11), vehicle2025WithPowerDown(), alarm2025(3, 0x2L));
-        alarmService.processMonitoring(next.message(), next.packet());
+        alarmService.processMonitoring(next.message(), next.packet(), true);
         MonitoringWindow updated = alarmRepo.findOpenWindow(VIN2, "ALARM_3_4_LOW_VOLTAGE").orElseThrow();
         assertEquals(2, updated.getActualSampleCount());
         assertEquals(1000L, alarmRepo.samples.get(alarmRepo.samples.size() - 1).getIntervalMs());
 
         // 到达 30s 后关闭
         ParsedMsg end = message(t0.plusSeconds(30), vehicle2025WithPowerDown(), alarm2025(3, 0x2L));
-        alarmService.processMonitoring(end.message(), end.packet());
+        alarmService.processMonitoring(end.message(), end.packet(), true);
         assertTrue(alarmRepo.findOpenWindow(VIN2, "ALARM_3_4_LOW_VOLTAGE").isEmpty());
         assertTrue(alarmRepo.windows.stream().anyMatch(w -> "ALARM_3_4_LOW_VOLTAGE".equals(w.getKind())
                 && "CLOSED".equals(w.getStatus())));
@@ -254,5 +268,25 @@ class AlarmMonitoringTest {
     private byte[] vehicle2025WithPowerDown() {
         return item(0x01, b().u8(0x02).u8(0x04).u8(0x01).u16(0).u32(100000).u16(3000).u16(30000)
                 .u8(80).u8(1).u8(0x2E).u16(5000).build());
+    }
+
+    @Test
+    @DisplayName("报警前 30s 数据按历史时间窗 occurredTime-30s~occurredTime 查询 rsms_message，不取最近一条 derivedJson")
+    void beforeWindowQuery() {
+        Instant t0 = TIME;
+        // 窗口外较早报文（40s 前）不应包含；窗口内（20s 前）应包含；窗口外较晚（+10s，稍后插入）不应包含
+        ParsedMsg oldMsg = message(t0.minusSeconds(40), vehicle2025());
+        ParsedMsg inWindow = message(t0.minusSeconds(20), vehicle2025());
+        ParsedMsg alarmMsg = message(t0, alarm2025(2, 0x2L));
+        // 故意把较晚消息（接收时间更早但采样时间更晚）放入仓储模拟“最近一条 derivedJson”
+        ParsedMsg later = message(t0.plusSeconds(10), vehicle2025());
+        List<AlarmEvent> events = alarmService.processMessage(alarmMsg.message(), alarmMsg.packet(),
+                "{\"latest\":\"should-not-be-used\"}");
+        AlarmEvent highest = events.stream().filter(a -> "HIGHEST_LEVEL".equals(a.getAlarmType())).findFirst().orElseThrow();
+        String before = highest.getBeforeDataJson();
+        assertTrue(before.contains(inWindow.message().getMessageId()));
+        assertFalse(before.contains(oldMsg.message().getMessageId()), "超出 occurredTime-30s 的报文不得包含");
+        assertFalse(before.contains(later.message().getMessageId()), "晚于 occurredTime 的报文不得包含");
+        assertFalse(before.contains("should-not-be-used"), "不得取最近一条 derivedJson 覆盖时间窗查询");
     }
 }

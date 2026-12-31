@@ -1,0 +1,38 @@
+# GB/T 32960 国标监管平台模拟服务（服务端平台模拟器，默认非生产/仅本地监听）
+server:
+  address: ${RSMS_SIM_HTTP_HOST:127.0.0.1}
+  port: ${RSMS_SIM_HTTP_PORT:18089}
+
+spring:
+  application:
+    name: iov-rsms-simulator
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+  # 独立数据源（默认本地 H2 文件库，不连接生产 db_rsms；生产 MySQL 可覆盖为 db_rsms_sim）
+  datasource:
+    url: ${RSMS_SIM_DB_URL:jdbc:h2:file:./data/rsms-sim;MODE=MySQL;AUTO_SERVER=TRUE}
+    driver-class-name: ${RSMS_SIM_DB_DRIVER:org.h2.Driver}
+    username: ${RSMS_SIM_DB_USER:sa}
+    password: ${RSMS_SIM_DB_PASSWORD:}
+
+rsms:
+  simulator:
+    host: ${RSMS_SIM_TCP_HOST:127.0.0.1}
+    port: ${RSMS_SIM_TCP_PORT:13296}
+    tcp-enabled: ${RSMS_SIM_TCP_ENABLED:true}
+    protocol-version: ${RSMS_SIM_PROTOCOL_VERSION:2025}
+    expected-unique-codes: ${RSMS_SIM_EXPECTED_UNIQUE_CODES:}
+    expected-username: ${RSMS_SIM_EXPECTED_USERNAME:}
+    expected-password: ${RSMS_SIM_EXPECTED_PASSWORD:}
+    response-policy: ${RSMS_SIM_RESPONSE_POLICY:SUCCESS}
+    response-delay-ms: ${RSMS_SIM_RESPONSE_DELAY_MS:0}
+    rate-limit-max-per-window: ${RSMS_SIM_RATE_LIMIT_MAX:0}
+    rate-limit-window-ms: ${RSMS_SIM_RATE_LIMIT_WINDOW_MS:1000}
+    invalid-frame-action: ${RSMS_SIM_INVALID_FRAME_ACTION:IGNORE}
+    persistence-enabled: ${RSMS_SIM_PERSISTENCE_ENABLED:true}
+    table-prefix: ${RSMS_SIM_TABLE_PREFIX:tb_rsms_sim_}
+    retention-days: ${RSMS_SIM_RETENTION_DAYS:30}
+    api-token: ${RSMS_SIM_API_TOKEN:}
+    expect-battery-monitoring: ${RSMS_SIM_EXPECT_BATTERY_MONITORING:false}
+    sampling-period-max-ms: ${RSMS_SIM_SAMPLING_PERIOD_MAX_MS:30000}

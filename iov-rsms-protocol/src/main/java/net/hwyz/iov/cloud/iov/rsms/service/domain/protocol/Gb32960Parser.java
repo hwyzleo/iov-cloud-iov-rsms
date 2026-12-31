@@ -237,6 +237,16 @@ public class Gb32960Parser {
         ProtocolVersion version = packet.getVersion();
         int command = packet.getCommandFlag();
         FieldCollector f = new FieldCollector();
+        // 6.3.2 应答构造：服务端应答变更应答标志、保留报文时间(6B)、删除其余内容并重算校验位。
+        // 对 6 字节仅时间应答帧按应答包解析，不按主动报文完整布局解析（如平台登入 41B）。
+        if (packet.getAckFlag() != AckFlag.COMMAND.getCode()
+                && packet.getDataUnit() != null && packet.getDataUnit().length == 6
+                && command != 0x07 && command != 0x08) {
+            Instant time = readTime6(c, packet, f, "samplingTime");
+            packet.setSamplingTime(time);
+            f.mergeInto(packet);
+            return;
+        }
         switch (command) {
             case 0x01:
                 parseVehicleLogin(c, packet, version, f);

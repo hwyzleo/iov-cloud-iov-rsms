@@ -8,6 +8,7 @@ import net.hwyz.iov.cloud.iov.rsms.service.domain.model.AlarmEvent;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.model.AlarmHandling;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.model.GbMessage;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.model.MonitoringWindow;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.model.TargetDelivery;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -24,4 +25,6 @@ public class AlarmDetail {
     private List<GbMessage> relatedMessages = new ArrayList<>();
     @Builder.Default
     private List<MonitoringWindow> monitoringWindows = new ArrayList<>();
+    @Builder.Default
+    private List<TargetDelivery> deliveries = new ArrayList<>();
 }

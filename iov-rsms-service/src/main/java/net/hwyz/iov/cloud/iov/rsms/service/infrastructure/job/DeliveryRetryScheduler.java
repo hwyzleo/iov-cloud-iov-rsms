@@ -3,6 +3,8 @@ package net.hwyz.iov.cloud.iov.rsms.service.infrastructure.job;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import net.hwyz.iov.cloud.iov.rsms.service.application.service.DeliveryService;
+import net.hwyz.iov.cloud.iov.rsms.service.application.service.VehicleDownlinkService;
+import net.hwyz.iov.cloud.iov.rsms.service.application.service.VehicleSessionService;
 import net.hwyz.iov.cloud.iov.rsms.service.application.service.ResendService;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.model.ResendTask;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.ResendRepository;
@@ -25,6 +27,8 @@ public class DeliveryRetryScheduler {
     private final DeliveryService deliveryService;
     private final ResendService resendService;
     private final ResendRepository resendRepository;
+    private final VehicleDownlinkService vehicleDownlinkService;
+    private final VehicleSessionService vehicleSessionService;
 
     @Value("${rsms.delivery.retry-batch-size:100}")
     private int batchSize;
@@ -36,6 +40,11 @@ public class DeliveryRetryScheduler {
             if (attempted > 0) {
                 log.info("RSMS 投递重试完成: attempted={}", attempted);
             }
+            int downlinkRetried = vehicleDownlinkService.retryPendingVehicleCommands(java.time.Instant.now());
+            if (downlinkRetried > 0) {
+                log.info("RSMS 车辆下行命令重试完成: retried={}", downlinkRetried);
+            }
+            vehicleSessionService.checkTimeouts(java.time.Instant.now());
             List<ResendTask> tasks = resendRepository.listAllTasks();
             for (ResendTask task : tasks) {
                 if ("COMPLETED".equals(task.getStatus()) || "NO_RESENDABLE".equals(task.getStatus())) {

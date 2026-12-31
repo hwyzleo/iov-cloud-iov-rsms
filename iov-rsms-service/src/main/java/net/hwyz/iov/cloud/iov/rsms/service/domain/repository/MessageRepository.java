@@ -5,6 +5,7 @@ import net.hwyz.iov.cloud.iov.rsms.service.domain.model.MessageAnomaly;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.query.MessageQuery;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -26,6 +27,8 @@ public interface MessageRepository {
     List<GbMessage> listMessages(MessageQuery query);
 
     List<GbMessage> listByVinAndSamplingRange(String vin, Instant start, Instant end);
+
+    List<GbMessage> listByVinAndTypesAndSamplingRange(String vin, Collection<String> types, Instant start, Instant end);
 
     List<GbMessage> listByIds(List<String> messageIds);
 

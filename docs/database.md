@@ -1,49 +1,40 @@
-# IOV-RSMS 数据库说明（Flyway V1__init_rsms_schema.sql）
+# IOV-RSMS 数据库说明（Flyway V1 + V2__platform_semantics_v2.sql）
 
-数据库：MySQL 8，`utf8mb4`，引擎 InnoDB；所有绝对时刻以 UTC 写入 `DATETIME(3)`（服务内 `Instant` + `UtcInstantTypeHandler`）。
-迁移脚本：`iov-rsms-service/src/main/resources/db/migration/V1__init_rsms_schema.sql`。
-**所有表均含 `create_time` / `update_time`**（默认 `CURRENT_TIMESTAMP(3)`）。
+数据库 MySQL 8，`utf8mb4`，InnoDB；时刻 UTC `DATETIME(3)`。**V1 迁移脚本与 16 张旧表保持不变**；
+V2 新增 7 张表并做幂等旧数据迁移（可重复执行，生产旧表当前为空亦安全）。所有表含
+`create_time/update_time`；V1 使用 `deleted`，V2 使用 `row_valid` 逻辑有效标记，均含 `row_version` 乐观锁。
 
-## 表清单与职责
+## V1 表（保留不改）
+`rsms_platform_target`（旧平台目标，保留仅作迁移来源/凭据引用兼容）、`rsms_platform_credential`（服务端平台凭据 AES-GCM 密文/引用）、
+`rsms_vehicle_access`、`rsms_vehicle_target`（`target_id` 新语义见下）、`rsms_vehicle_access_history`、
+`rsms_message`、`rsms_message_anomaly`、`rsms_target_delivery`、`rsms_resend_task`、`rsms_resend_task_item`、
+`rsms_alarm_event`、`rsms_alarm_handling`、`rsms_monitoring_window`、`rsms_monitoring_sample`、
+`rsms_inspection_report`、`rsms_audit_log`。详见 V1 注释；V1 建表/索引/唯一键未改。
 
+## V2 新表（7 张）
 | 表 | 职责 | 关键唯一键/索引 |
 |---|---|---|
-| `rsms_platform_target` | 服务端/客户端平台目标：主体、地区、协议版本、连接/网络/安全参数、凭据引用、车辆范围、消息映射、准入状态、启停、最近连通性测试/证书到期 | `uk_pt_target_id(target_id)`、`uk_pt_role_code(platform_role,code)`、`idx_pt_role_type`、`idx_pt_region`、`idx_pt_status` |
-| `rsms_platform_credential` | 凭据配置：AES-GCM 密文、密钥引用、IV、脱敏值、是否配置；不存明文 | `uk_pc_ref(credential_ref)` |
-| `rsms_vehicle_access` | 车辆准入：vin、车型、动力类型、终端、企业归属、地区、准入状态、协议版本、生效/失效时间、最近上报状态/采样/接收/转发/确认时间、异常原因 | `uk_va_vin(vin)`、`idx_va_status_region`、`idx_va_report_status`、`idx_va_model_terminal` |
-| `rsms_vehicle_target` | 车辆-平台目标关联（active/有效期/协议/准入） | `uk_vt_vin_target(vin,target_id)`、`idx_vt_target`、`idx_vt_vin_active` |
-| `rsms_vehicle_access_history` | 车辆准入与目标关联历史快照（ACCESS/TARGET，可回退追溯） | `idx_vah_vin_time(vin,changed_at)`、`idx_vah_type` |
-| `rsms_message` | 监管报文：原始 `raw_payload` LONGBLOB + `raw_hex`、解析 JSON、raw/derived 分列、协议版本、命令/消息类型、VIN、采样/接收时间、校验状态/错误、重复/乱序/迟到标识、trace/上游 message_id、`dedup_key`、`sample_key` | `uk_msg_message_id`、`uk_msg_dedup_key(dedup_key)`、`idx_msg_vin_time`、`idx_msg_type_time`、`idx_msg_validation`、`idx_msg_trace`、`idx_msg_receive_time` |
-| `rsms_message_anomaly` | 异常队列：解析失败/校验错误/异常值/无效值/缺字段/不支持版本/准入/适用性/重复/乱序/迟到等；保留原始 bytes/hex，不静默丢弃 | `uk_anomaly_id`、`idx_anomaly_message`、`idx_anomaly_vin_type`、`idx_anomaly_time`、`idx_anomaly_severity` |
-| `rsms_target_delivery` | 逐目标投递状态机：PENDING/SENDING/SENT/ACKED/REJECTED/FAILED/UNKNOWN、错误、重试次数/下次重试、发送/确认时间、ackCode、acked、trace、关联报文/补报任务 | `uk_td_delivery_id`、`uk_td_delivery_key(delivery_key)`、`idx_td_message`、`idx_td_target_status`、`idx_td_vin_status`、`idx_td_retry(status,next_retry_time)`、`idx_td_resend`、`idx_td_trace` |
-| `rsms_resend_task` | 补报任务：vin/时间范围/messageIds/targetIds/原因/状态/总数/成功（仅 ACKED）/失败/内部发送未确认/不可补数量/操作者/起止时间/lastError/trace | `uk_rt_task_id`、`idx_rt_vin_status`、`idx_rt_created` |
-| `rsms_resend_task_item` | 补报明细：逐报文/目标结果、是否可补、不可补原因、状态、错误、尝试次数/时间、关联 delivery | `idx_rti_task`、`idx_rti_message_target`、`idx_rti_status` |
-| `rsms_alarm_event` | 报警事件：类型（HIGHEST_LEVEL/GENERAL_FLAG/THERMAL_EVENT/FAULT_LIST）、等级 0~4、通用标志/故障位/故障码、状态 OPEN/CLEARED、发生/解除/最近时间、前后数据、关联报文、转发/确认状态与时间、人工处理标记、trace | `uk_ae_alarm_id`、`idx_ae_vin_level`、`idx_ae_status`、`idx_ae_delivery`、`idx_ae_handled`、`idx_ae_type_time` |
-| `rsms_alarm_handling` | 报警处理记录（操作者/时间/note/handled），与原始报警事实/监管回执分离 | `idx_ah_alarm_time` |
-| `rsms_monitoring_window` | 下高压 1h 监测窗口（LOW_VOLTAGE_1H）与 3/4 级报警监测窗口（ALARM_3_4 / ALARM_3_4_LOW_VOLTAGE）：起止时间、采样间隔、样本数、首末样本时间、覆盖满足、状态、关联报文 | `uk_mw_window_id`、`idx_mw_vin_kind(vin,kind,status)`、`idx_mw_time` |
-| `rsms_monitoring_sample` | 监测窗口时序样本：报文、采样时间、间隔、电池/温度原始衍生数据、报警等级 | `idx_ms_window_time`、`idx_ms_message` |
-| `rsms_inspection_report` | 检测报告：标准版本、测试对象、车型、环境、用例、结果、证据、缺陷、报告文件、类型 INTERNAL/PLATFORM_JOINT/THIRD_PARTY | `uk_ir_report_id`、`idx_ir_type_result`、`idx_ir_standard_model` |
-| `rsms_audit_log` | 审计日志：操作者、动作、对象类型/ID、前后值（脱敏）、结果、错误、trace、操作时间 | `uk_al_audit_id`、`idx_al_object`、`idx_al_operator_time`、`idx_al_action` |
+| `tb_server_platform` | 服务端平台 = 国标/地标/企标监管平台配置（数据接收方）：`code,name,type(1 国标/2 地标/3 企标),url,port,protocol(2025/2016),read_write_sync,heartbeat,description,enabled,access_status,run_state,connection_count,last_test*,last_connected_time,cert_expire_time,credential_ref,connection_params,network_params,security_params` | `uk_sp_code(code)`,`idx_sp_type`,`idx_sp_enabled`,`idx_sp_access_status` |
+| `tb_client_platform` | 客户端平台 = 企业侧接入客户端实例（数据发送方），绑定 `server_platform_code`：`unique_code,collect_frequency,report_frequency,encrypt_type(1~5),encrypt_key(AES-GCM 密文只写),enable,hostname,description,vehicle_scope,message_mapping,access_status,last_test*,last_connected_time,cert_expire_time` | `uk_cp_server_unique(server_platform_code, unique_code)`,`idx_cp_server_platform`,`idx_cp_enable`,`idx_cp_access_status`,`idx_cp_unique_code` |
+| `tb_client_platform_account` | 客户端平台登入账号：`username,password(AES-GCM 密文),use_limit,enable,sort,description` | `uk_cpa_platform_username(client_platform_id, username)` |
+| `tb_client_platform_login_history` | 平台登入历史：`username,hostname,login_time,login_sn,login_result(1 成功/0 失败),failure_reason,failure_count,logout_time,description` | `idx_cplh_platform_login(client_platform_id, login_time)` |
+| `tb_client_platform_state` | 客户端平台会话状态：`state(DISCONNECTED/CONNECTING/LOGGED_IN/LOGGED_OUT/FAILED/UNKNOWN),session_id,remote_address,connected_at,last_heartbeat_at,last_login_sn,failure_count,next_retry_at,last_error` | `uk_cps_client_platform(client_platform_id)` |
+| `tb_client_platform_cmd` | 客户端平台/车辆下行命令：`command_id,client_platform_id,cmd_type(LOGIN/LOGOUT/SYNC_PLATFORM/SYNC_VEHICLE/QUERY/SETTING/CONTROL/HEARTBEAT/ACTIVATION_ACK/KEY_EXCHANGE),payload,status(PENDING/SENT/ACKED/FAILED/UNKNOWN),sent_at,ack_at,retry_count,error,trace_id` | `uk_cpc_command_id(command_id)`,`idx_cpc_platform_status(client_platform_id,status,create_time)`,`idx_cpc_type_status` |
+| `rsms_inspection_report_item` | 检测报告子项：`report_id,item_category,item_type,item_code,total_data_count,error_data_count,total_vehicle_count,error_vehicle_count,description` | `idx_iri_report_id(report_id)` |
 
-## 关键设计说明
+## V2 幂等迁移（旧数据/旧表保留）
+1. `rsms_platform_target(platform_role='SERVER')` → `tb_server_platform`：`code, name, type（NATIONAL/LOCAL/ENTERPRISE→1/2/3）, url=endpoint_url, port（若 connection_params 为合法 JSON 且有 $.port）, protocol=protocol_version, read_write_sync=1, heartbeat=1, enabled, access_status, credential_ref, connection/network/security_params, last_test*/last_connected_time/cert_expire_time, row_valid=1-deleted`；`description` 追加 `[migrated target=<id>,region=<region>]` 以支持 CLIENT 同地区绑定；使用 `WHERE NOT EXISTS(tb_server_platform.code)` 幂等跳过已存在。
+2. `rsms_platform_target(platform_role='CLIENT')` → `tb_client_platform`：`server_platform_code` 取同地区（description `region=` 匹配）或首个有效服务端平台；无服务端平台则跳过（旧数据仍在旧表）；`unique_code` 唯一化为 `<旧 code>_<旧 target_id>`（保证 `(server_platform_code,unique_code)` 唯一）；`collect_frequency=30, report_frequency=30, encrypt_type=1, enable, hostname=username, description, vehicle_scope, message_mapping, access_status, last_test*`；`WHERE NOT EXISTS(unique_code)` 幂等。
+3. `rsms_vehicle_target` 目标迁移：`target_id` 旧 CLIENT 平台业务 ID → 新 `tb_client_platform.id` 的 numeric 字符串；先 `INSERT IGNORE` 新关联再删除旧关联行（幂等）；旧 `rsms_platform_target` 数据保留不删除。
+4. 旧 `rsms_platform_credential` 保留用于服务端平台 `credentialRef`；客户端平台 `encrypt_key` 与账号 `password` 使用 `CredentialCipher` AES-GCM 加密存储，响应仅 `encryptKeyConfigured/encryptKeyMasked`、`passwordConfigured`。
 
-1. **去重与最新状态**：`rsms_message.dedup_key` = 原始报文 SHA-256（唯一键，幂等）；`sample_key` = `VIN|消息类型|采样时间`。
-   解析后若采样时间早于车辆 `last_sampling_time` 或相同采样时间内容冲突，设置 `out_of_order_flag/late_flag` 并记录异常，
-   **不覆盖**较新采样状态（`rsms_vehicle_access.last_sampling_time/last_message_id`）。重复报文不新增记录，记录
-   `DUPLICATE_MESSAGE`（handling_status=`IGNORED_IDEMPOTENT`）。
-2. **原始值/衍生值**：`rsms_message.raw_fields_json`、`derived_fields_json`、`raw_vs_derived_json` 分别保存；
-   `raw_vs_derived_json` 中每字段含 `raw/rawHex/derived/unit/quality`，特殊值 0xFE/0xFF 标记 `ABNORMAL/INVALID` 且 `derived=null`。
-3. **逐目标投递**：`delivery_key = messageId:targetId:kind:resendTaskId` 唯一键防重复初始化；`acked=1/ack_time`
-   仅在协议定义的有效成功确认（0x01）时写入；内部发送成功/无确认仅 `SENT`/`UNKNOWN`，不写 `acked=1`。
-4. **补报**：任务状态机 PENDING/RUNNING/COMPLETED/PARTIAL_SUCCESS/FAILED/NO_RESENDABLE；`success_count` 仅统计
-   `ACKED`；`sent_count` 统计 `SENT/UNKNOWN`；`not_resendable_count` + 明细 `not_resendable_reason` 记录超 7d/缺失/
-   覆盖/重复/目标不可用原因。调度器按 `status in (PENDING,FAILED,UNKNOWN) + next_retry_time` 退避重试并刷新任务。
-5. **报警与监测**：报警事件与处理记录分表；`handled/handled_time` 仅为人工处理标记，不改变 `status/occurred_time/
-   cleared_time/before_data_json/after_data_json/delivery_status/ack_*`；监测窗口/样本独立保存下高压 1h 与 3/4 级报警
-   时序数据，保留原始报文引用。
-6. **凭据**：`rsms_platform_credential.cipher_text` 为 AES-GCM 密文（主密钥来自环境/配置，不落库、不落日志），
-   `masked_value` 仅末 4 位掩码；平台接口只返回 `credentialConfigured/credentialMasked`。
-7. **历史与版本**：平台配置更新使用 `row_version` 乐观锁；车辆准入/目标变更追加 `rsms_vehicle_access_history` 快照；
-   `rsms_message.protocol_version` + 解析 JSON 保留原版本字段解释，平台配置切换协议版本不影响历史报文。
-8. **静态检查**：测试 `SchemaAndMapperStaticTest` 校验 SQL 表/列/索引/唯一键、PO `@TableName` 与字段映射（camel→snake）、
-   Mapper 继承 `BaseMapper`、配置文件与文档存在性（不依赖真实 MySQL）。
+## 关键设计说明（沿用/更新）
+1. **语义**：消息/投递/补报/报警/车辆目标解析均以客户端平台实例（numeric id）为目标，协议版本取绑定服务端平台 `protocol`；消息 `protocol_version` 保留原版本解释。
+2. **去重与最新状态**：`rsms_message.dedup_key` 唯一幂等；`sample_key=VIN|类型|采样时间`；迟到/乱序/同采样时间冲突不覆盖较新状态；RS-C04 `latest-state` 严格按采样时间选择最新。
+3. **逐目标投递**：`delivery_key=messageId:targetId:kind:resendTaskId`；`acked=1/ack_time` 仅在协议有效成功确认 0x01；无确认仅 `SENT/UNKNOWN`；单目标失败隔离。
+4. **补报**：7d 可补性；`success_count` 仅 ACKED；`sent_count`=SENT/UNKNOWN；不可补原因 `EXCEED_7_DAYS/MESSAGE_NOT_FOUND/MISSING_RAW_PAYLOAD/ALREADY_ACKED/DUPLICATE_RESEND/TARGET_UNAVAILABLE/TARGET_PROTOCOL_MISMATCH/VIN_MISMATCH/NO_TARGET/NO_MESSAGES_IN_RANGE`。
+5. **报警与下高压**：报警前 30s 数据按历史时间窗 `occurredTime-30s~occurredTime` 查询 `rsms_message`（不再取最近一条 derivedJson）；下高压不得由 `vehicleStatus=0x02||chargingStatus=0x04` 猜测，仅显式配置/信号/事件开启（待契约项见字段矩阵 §8）。
+6. **平台间 TCP 状态**：`tb_client_platform_state` 记录 LOGGED_IN/FAILED/nextRetryAt（3min/连续 3 次 30min），`tb_client_platform_login_history` 记录每次登入成功/失败/流水号，`tb_client_platform_cmd` 记录平台命令与车辆下行命令状态/重试。
+7. **报告子项**：`rsms_inspection_report_item` 按 `report_id` 关联，报告详情/保存支持 `items`。
+8. **审计**：平台/账号/启停/测试/车辆/补报/报警处理/导出/会话踢旧/命令等均写 `rsms_audit_log`（敏感值脱敏）。
+9. **静态检查**：`SchemaAndMapperStaticTest` 校验 V1 保留/V2 表列索引/PO-Mapper 映射/文档存在性，不依赖真实 MySQL。
