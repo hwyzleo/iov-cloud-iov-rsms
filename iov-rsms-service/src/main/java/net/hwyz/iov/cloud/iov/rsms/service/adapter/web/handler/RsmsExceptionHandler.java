@@ -3,6 +3,7 @@ package net.hwyz.iov.cloud.iov.rsms.service.adapter.web.handler;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import net.hwyz.iov.cloud.framework.common.bean.ApiResponse;
+import net.hwyz.iov.cloud.edd.mpt.api.exception.NotPermissionException;
 import net.hwyz.iov.cloud.iov.rsms.api.error.RsmsErrorCode;
 import net.hwyz.iov.cloud.iov.rsms.service.common.exception.RsmsException;
 import org.springframework.core.Ordered;
@@ -64,6 +65,15 @@ public class RsmsExceptionHandler {
         response.setHeader("Cache-Control", "no-store");
         log.warn("RSMS 请求体解析失败: {}", exception.getMessage());
         return badRequest("请求体格式不合法");
+    }
+
+    @ExceptionHandler(NotPermissionException.class)
+    public ResponseEntity<ApiResponse<Void>> handleNotPermission(NotPermissionException exception,
+                                                                 HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
+        log.warn("RSMS 权限校验失败: permission={}", exception.getMessage());
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .body(ApiResponse.fail(RsmsErrorCode.PERMISSION_DENIED, "没有访问权限，请联系管理员授权"));
     }
 
     @ExceptionHandler(Exception.class)
