@@ -6,6 +6,16 @@ server:
 spring:
   application:
     name: iov-rsms-simulator
+  cloud:
+    bootstrap:
+      enabled: false
+    nacos:
+      config:
+        enabled: false
+        import-check:
+          enabled: false
+      discovery:
+        enabled: false
   jackson:
     serialization:
       write-dates-as-timestamps: false
