@@ -22,7 +22,6 @@
 
     <modules>
         <module>iov-rsms-api</module>
-        <module>iov-rsms-protocol</module>
         <module>iov-rsms-service</module>
         <module>iov-rsms-simulator</module>
     </modules>
