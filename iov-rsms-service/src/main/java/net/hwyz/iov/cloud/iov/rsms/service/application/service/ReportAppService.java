@@ -1,0 +1,145 @@
+package net.hwyz.iov.cloud.iov.rsms.service.application.service;
+
+import lombok.RequiredArgsConstructor;
+import net.hwyz.iov.cloud.iov.rsms.api.error.RsmsErrorCode;
+import net.hwyz.iov.cloud.iov.rsms.service.application.dto.cmd.ReportCommand;
+import net.hwyz.iov.cloud.iov.rsms.service.common.enums.ReportType;
+import net.hwyz.iov.cloud.iov.rsms.service.common.exception.RsmsException;
+import net.hwyz.iov.cloud.iov.rsms.service.common.util.IdGenerator;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.model.InspectionReport;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.PageSlice;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.ReportRepository;
+import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.query.ReportQuery;
+import net.hwyz.iov.cloud.iov.rsms.service.infrastructure.config.OpsProperties;
+import org.springframework.beans.BeanUtils;
+import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * 国标检测报告管理（INTERNAL/PLATFORM_JOINT/THIRD_PARTY）。
+ */
+@Service
+@RequiredArgsConstructor
+public class ReportAppService {
+
+    private final ReportRepository reportRepository;
+    private final AuditService auditService;
+    private final OpsProperties opsProperties;
+
+    public PageSlice<InspectionReport> list(ReportQuery query) {
+        return reportRepository.page(query);
+    }
+
+    public InspectionReport detail(String id) {
+        return reportRepository.findById(id)
+                .orElseThrow(() -> new RsmsException(RsmsErrorCode.NOT_FOUND, "检测报告不存在: " + id));
+    }
+
+    public InspectionReport create(ReportCommand command, String operator) {
+        validate(command);
+        Instant now = Instant.now();
+        InspectionReport report = InspectionReport.builder()
+                .reportId(IdGenerator.next("RPT"))
+                .standardVersion(command.getStandardVersion().trim())
+                .testObject(command.getTestObject().trim())
+                .modelCode(trimToNull(command.getModelCode()))
+                .environment(command.getEnvironment())
+                .cases(command.getCases())
+                .result(command.getResult().trim())
+                .evidence(command.getEvidence())
+                .defects(command.getDefects())
+                .reportFile(command.getReportFile())
+                .reportType(normalizeReportType(command.getReportType()))
+                .deleted(false)
+                .createTime(now)
+                .updateTime(now)
+                .createBy(operator)
+                .updateBy(operator)
+                .build();
+        reportRepository.insert(report);
+        auditService.success(operator, "REPORT_CREATE", "REPORT", report.getReportId(), null, report);
+        return report;
+    }
+
+    public InspectionReport update(String id, ReportCommand command, String operator) {
+        validate(command);
+        InspectionReport existing = detail(id);
+        InspectionReport before = new InspectionReport();
+        BeanUtils.copyProperties(existing, before);
+        existing.setStandardVersion(command.getStandardVersion().trim());
+        existing.setTestObject(command.getTestObject().trim());
+        if (command.getModelCode() != null) existing.setModelCode(trimToNull(command.getModelCode()));
+        if (command.getEnvironment() != null) existing.setEnvironment(command.getEnvironment());
+        if (command.getCases() != null) existing.setCases(command.getCases());
+        existing.setResult(command.getResult().trim());
+        if (command.getEvidence() != null) existing.setEvidence(command.getEvidence());
+        if (command.getDefects() != null) existing.setDefects(command.getDefects());
+        if (command.getReportFile() != null) existing.setReportFile(command.getReportFile());
+        existing.setReportType(normalizeReportType(command.getReportType()));
+        existing.setUpdateTime(Instant.now());
+        existing.setUpdateBy(operator);
+        reportRepository.update(existing);
+        auditService.success(operator, "REPORT_UPDATE", "REPORT", id, before, existing);
+        return existing;
+    }
+
+    public void delete(String id, String operator) {
+        InspectionReport existing = detail(id);
+        int updated = reportRepository.softDelete(id, Instant.now(), operator);
+        if (updated == 0) {
+            throw new RsmsException(RsmsErrorCode.NOT_FOUND, "检测报告不存在或已删除: " + id);
+        }
+        auditService.success(operator, "REPORT_DELETE", "REPORT", id, existing, null);
+    }
+
+    public List<InspectionReport> export(ReportQuery query, String operator) {
+        List<InspectionReport> records = reportRepository.list(query);
+        if (records.size() > opsProperties.getExportMaxRows()) {
+            records = new ArrayList<>(records.subList(0, opsProperties.getExportMaxRows()));
+        }
+        Map<String, Object> audit = new LinkedHashMap<>();
+        audit.put("filter", query);
+        audit.put("count", records.size());
+        auditService.success(operator, "REPORT_EXPORT", "REPORT", null, null, audit);
+        return records;
+    }
+
+    private void validate(ReportCommand command) {
+        if (command == null) {
+            throw new RsmsException(RsmsErrorCode.INVALID_ARGUMENT, "请求体不能为空");
+        }
+        if (!StringUtils.hasText(command.getStandardVersion())) {
+            throw new RsmsException(RsmsErrorCode.INVALID_ARGUMENT, "standardVersion 不能为空");
+        }
+        if (!StringUtils.hasText(command.getTestObject())) {
+            throw new RsmsException(RsmsErrorCode.INVALID_ARGUMENT, "testObject 不能为空");
+        }
+        if (!StringUtils.hasText(command.getResult())) {
+            throw new RsmsException(RsmsErrorCode.INVALID_ARGUMENT, "result 不能为空");
+        }
+        normalizeReportType(command.getReportType());
+    }
+
+    private String normalizeReportType(String value) {
+        if (!StringUtils.hasText(value)) {
+            throw new RsmsException(RsmsErrorCode.INVALID_ARGUMENT, "reportType 不能为空");
+        }
+        try {
+            return ReportType.valueOf(value.trim().toUpperCase(Locale.ROOT)).name();
+        } catch (IllegalArgumentException e) {
+            throw new RsmsException(RsmsErrorCode.INVALID_ARGUMENT,
+                    "reportType 非法（仅支持 INTERNAL/PLATFORM_JOINT/THIRD_PARTY）");
+        }
+    }
+
+    private String trimToNull(String value) {
+        return StringUtils.hasText(value) ? value.trim() : null;
+    }
+}
