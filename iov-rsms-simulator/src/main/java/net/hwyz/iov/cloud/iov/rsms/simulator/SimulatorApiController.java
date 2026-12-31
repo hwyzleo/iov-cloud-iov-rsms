@@ -198,6 +198,9 @@ public class SimulatorApiController {
         m.put("encryptionMethod", f.getEncryptionMethod());
         m.put("validationStatus", f.getValidationStatus());
         m.put("receivedAt", f.getReceivedAt());
+        m.put("responsePolicy", f.getResponsePolicy());
+        m.put("responseAckCode", f.getResponseAckCode());
+        m.put("responseSent", f.getResponseSent());
         return m;
     }
 
