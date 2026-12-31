@@ -168,16 +168,22 @@ pipeline {
                     echo '============================== 停止并清理模拟器 =============================='
                     docker rm -f iov-rsms-simulator-rollback >/dev/null 2>&1 || true
                     docker rm -f iov-rsms-simulator >/dev/null 2>&1 || true
-                    rm -rf "${RUNTIME_DIR}"
+                    # Jenkins 容器未挂载宿主 /mnt/datadisk0；通过辅助容器清理宿主数据目录
+                    docker run --rm -v /mnt/datadisk0/openiov:/mnt/openiov eclipse-temurin:17-jre \
+                        sh -c 'rm -rf /mnt/openiov/rsms-sim'
                     if docker ps -a --format '{{.Names}}' | grep -qx 'iov-rsms-simulator'; then
                         echo '清理后仍存在 iov-rsms-simulator 容器'; exit 1
                     fi
-                    if [ -e "${RUNTIME_DIR}" ]; then
-                        echo '清理后仍存在运行目录 ${RUNTIME_DIR}'; exit 1
-                    fi
-                    if ss -ltnp 2>/dev/null | grep -Eq ':13296 |:18089 '; then
-                        echo '清理后端口 13296/18089 仍在监听'; ss -ltnp || true; exit 1
-                    fi
+                    docker run --rm -v /mnt/datadisk0/openiov:/mnt/openiov eclipse-temurin:17-jre \
+                        sh -c 'test ! -e /mnt/openiov/rsms-sim'
+                    docker run --rm --network host eclipse-temurin:17-jre bash -c '
+                        for p in 13296 18089; do
+                            if (echo >/dev/tcp/127.0.0.1/$p) 2>/dev/null; then
+                                echo "清理后端口 $p 仍在监听"; exit 1
+                            fi
+                        done
+                        echo ports-closed
+                    '
                     echo '清理完成：容器已删除、运行目录/数据卷已清空、端口已释放'
                 '''
             }
@@ -266,11 +272,13 @@ pipeline {
                         echo "${TCR_PASSWORD}" | docker login "${TCR_REGISTRY}" --username "${TCR_USERNAME}" --password-stdin >/dev/null
                         docker pull "${IMAGE_NAME}" >/dev/null
 
-                        if [ "${RESET_DATA}" = "true" ]; then
-                            echo "RESET_DATA=true：清理数据目录 ${DATA_DIR}"
-                            rm -rf "${DATA_DIR}"
-                        fi
-                        install -d -m 0777 "${DATA_DIR}"
+                        # Jenkins 容器未挂载宿主 /mnt/datadisk0；通过辅助容器准备/清理宿主数据目录
+                        docker run --rm -v /mnt/datadisk0/openiov:/mnt/openiov eclipse-temurin:17-jre \
+                            sh -c '
+                                if [ "$1" = "true" ]; then rm -rf /mnt/openiov/rsms-sim/data; fi
+                                mkdir -p /mnt/openiov/rsms-sim/data
+                                chmod 0777 /mnt/openiov/rsms-sim/data
+                            ' sh "${RESET_DATA}"
 
                         ENV_FILE="$(mktemp /tmp/rsms-sim-env.XXXXXX)"
                         chmod 600 "${ENV_FILE}"
