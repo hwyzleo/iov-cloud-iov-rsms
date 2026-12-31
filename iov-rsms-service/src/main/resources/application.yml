@@ -31,6 +31,11 @@ mybatis-plus:
     map-underscore-to-camel-case: true
 
 rsms:
+  simulator:
+    base-url: ${RSMS_SIMULATOR_BASE_URL:http://iov-rsms-simulator:18089}
+    api-token: ${RSMS_SIMULATOR_API_TOKEN:}
+    connect-timeout-ms: ${RSMS_SIMULATOR_CONNECT_TIMEOUT_MS:2000}
+    read-timeout-ms: ${RSMS_SIMULATOR_READ_TIMEOUT_MS:3000}
   security:
     # 生产必须注入 RSMS_CREDENTIAL_KEY（Base64 16/24/32 字节 AES 主密钥）；不落代码/日志
     credential-key: ${RSMS_CREDENTIAL_KEY:}

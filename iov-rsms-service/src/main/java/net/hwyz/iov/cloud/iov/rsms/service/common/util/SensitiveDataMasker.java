@@ -1,6 +1,7 @@
 package net.hwyz.iov.cloud.iov.rsms.service.common.util;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -76,5 +77,59 @@ public final class SensitiveDataMasker {
         }
         Object masked = maskValue(JsonUtils.mapper().convertValue(value, Object.class));
         return JsonUtils.toJson(masked);
+    }
+
+    /**
+     * 标识类字段脱敏（用户名/唯一识别码等）：空值返回“未配置”，长度<=2 返回 ***，否则保留首尾字符。
+     * 已脱敏值（含 ***）原样返回，保证代理兜底脱敏幂等。
+     */
+    public static String maskIdentifier(String value) {
+        if (value == null) {
+            return "未配置";
+        }
+        String trimmed = value.trim();
+        if (trimmed.isEmpty()) {
+            return "未配置";
+        }
+        if (trimmed.equals("***") || trimmed.contains("***")) {
+            return trimmed;
+        }
+        if (trimmed.length() <= 2) {
+            return "***";
+        }
+        return trimmed.charAt(0) + "***" + trimmed.charAt(trimmed.length() - 1);
+    }
+
+    /** 会话用户名兜底脱敏：null 保持 null，其余复用标识脱敏规则。 */
+    public static String maskSessionUsername(String value) {
+        return value == null ? null : maskIdentifier(value);
+    }
+
+    /** 逗号分隔的期望唯一识别码逐项脱敏；未配置返回“未配置”。 */
+    public static String maskUniqueCodes(Object value) {
+        if (value == null) {
+            return "未配置";
+        }
+        if (value instanceof Collection<?> collection) {
+            List<String> masked = new ArrayList<>();
+            for (Object item : collection) {
+                if (item != null && !String.valueOf(item).isBlank()) {
+                    masked.add(maskIdentifier(String.valueOf(item)));
+                }
+            }
+            return masked.isEmpty() ? "未配置" : String.join(",", masked);
+        }
+        String raw = String.valueOf(value).trim();
+        if (raw.isEmpty()) {
+            return "未配置";
+        }
+        List<String> masked = new ArrayList<>();
+        for (String item : raw.split(",")) {
+            String code = item.trim();
+            if (!code.isEmpty()) {
+                masked.add(maskIdentifier(code));
+            }
+        }
+        return masked.isEmpty() ? "未配置" : String.join(",", masked);
     }
 }

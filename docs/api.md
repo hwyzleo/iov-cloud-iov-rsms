@@ -99,3 +99,24 @@
 - 下行 `iov.rsms.downlink`（Key=VIN，Value=Envelope bytes，payload_type=rsms.downlink）；DLQ `vagw.rsms.dlq.up` / `vagw.rsms.dlq.down`；
 - 平台侧收到车辆上行（登入/心跳/校时/激活/密钥交换/实时/补发）按协议生成应答帧（0x01 成功/错误码）经 `iov.rsms.downlink` 返回；下行车辆命令（0x80/0x81/0x82/0x0A/0x0B）上行应答按应答标志匹配后 ACKED。
 - Envelope 校验沿用 service/protocol_version/payload_type/非空/大小/过期/message_id/Key=VIN 一致性。
+
+## 7. 模拟器代理 `/simulator`（IOV-RSMS CR-004）
+IOV-RSMS 后端以内网 HTTP 代理模拟器查询/配置 API（默认 `rsms.simulator.base-url=http://iov-rsms-simulator:18089`，实际路径 `/api/rsms-sim/v1/**`），
+通过 Nacos/环境变量配置地址、`rsms.simulator.api-token`（仅经请求头 `X-Simulator-Token` 发送，不暴露前端、不落日志/响应/异常消息）与连接/读取超时
+（`connect-timeout-ms` 2000 / `read-timeout-ms` 3000）。所有接口沿用统一 `ApiResponse` 信封（`data` 为 Map，HTTP 200 业务态）。
+
+| 方法 | 路径 | 权限点 | 说明 |
+|---|---|---|---|
+| GET | `/simulator/status` | `iov:rsms:simulator:list` | 在线 `{online:true,config:{...脱敏},stats:{...},checkedAt}`；离线 `{online:false,message:"模拟器未运行或不可达",config:null,stats:null,checkedAt}` |
+| GET | `/simulator/config` | `iov:rsms:simulator:query` | 在线 `{online:true,config:{...脱敏}}`；离线 `{online:false,message,config:null}` |
+| PUT | `/simulator/config` | `iov:rsms:simulator:config` | 修改 `policy`（SUCCESS/ERROR/VIN_DUPLICATE/NO_RESPONSE/INVALID_ACK/DELAY/REJECT/RATE_LIMIT/DISCONNECT/IGNORE）、`delayMs(>=0)`、`rateLimitMaxPerWindow(>=0)`、`rateLimitWindowMs(>=1)`、`invalidFrameAction(IGNORE/DISCONNECT)`；非法参数返回 610001 |
+| GET | `/simulator/stats` | `iov:rsms:simulator:query` | 在线 `{online:true,stats:{...},checkedAt}`；离线 `{online:false,message,stats:null}` |
+| GET | `/simulator/frames` | `iov:rsms:simulator:query` | 参数 `pageNum,pageSize,vin,messageType,protocolVersion,validationStatus,sourceIp,startTime,endTime`（时间 ISO-8601）；在线 `{online:true,records,total,pageNum,pageSize}`；离线空列表 |
+| GET | `/simulator/frames/{id}` | `iov:rsms:simulator:query` | 在线 `{online:true,frame:{...}}`；不存在/4xx `{online:true,frame:null,notFound:true,message}`；离线 `{online:false,message,frame:null}` |
+| GET | `/simulator/check-results` | `iov:rsms:simulator:query` | 参数 `vin,validationStatus,messageType`（映射模拟器 `/validation`）；在线 `{online:true,records}`；离线空列表 |
+| GET | `/simulator/sessions` | `iov:rsms:simulator:query` | 在线 `{online:true,records}`（`username` 服务端兜底脱敏）；离线空列表 |
+| GET | `/simulator/export` | `iov:rsms:simulator:query` | 参数 `vin,messageType,validationStatus,protocolVersion,sourceIp,startTime,endTime`；模拟器仅接收前三项，后端按 `protocolVersion/sourceIp/receivedAt` 做内存过滤；在线 `{online:true,records}`；离线空列表 |
+
+- **离线契约**：模拟器未部署、连接拒绝、超时、5xx、非 JSON、信封缺 `data` 均返回 HTTP 200 且 `online=false`（消息 `模拟器未运行或不可达`），不抛 500、不影响其他接口；4xx（404/400）按 `notFound/invalid` 返回在线业务态。
+- **脱敏**：`config` 仅返回白名单字段（`policy,delayMs,rateLimitMaxPerWindow,rateLimitWindowMs,invalidFrameAction,host,port,protocolVersion,expectedUniqueCodes,expectedUsername,expectedPasswordConfigured,persistenceEnabled,tablePrefix,retentionDays`）；`expectedUniqueCodes` 逗号逐项首尾脱敏、`expectedUsername` 保留首尾（长度<=2 为 `***`、未配置为 `未配置`）；`apiToken/api_token/password/expectedPassword` 等字段直接删除/不返回，会话 `username` 兜底脱敏。
+- **审计**：`PUT /simulator/config` 在线成功时调用 `AuditService.success(operator,"SIMULATOR_CONFIG_UPDATE","SIMULATOR","default",before,after)` 写入 `rsms_audit_log`，`before/after` 仅含上述 5 个可编辑字段（脱敏快照），`operator` 取自 `OperatorResolver.currentOperator()`；同时保留 `@Log(title="模拟器配置", businessType=UPDATE, excludeParamNames={"token","apiToken","password","expectedPassword"})`。离线不写成功审计。
