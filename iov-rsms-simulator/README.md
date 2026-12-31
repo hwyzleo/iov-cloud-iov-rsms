@@ -75,3 +75,9 @@ printf '\x24\x24\x05\xfe...' | nc 127.0.0.1 13296
 
 ## 测试
 `mvn -o clean test` 覆盖：协议接收/应答/错误注入/字段校验/内存与 JDBC(H2)落库/查询 API/loopback TCP 集成（模拟器测试不依赖生产 MySQL/Nacos/网络）。
+
+## 字符集与测试夹具写入规范（2026-12-31）
+- 所有测试夹具/初始化数据必须通过 IOV-RSMS 管理 API 或使用 `mysql --default-character-set=utf8mb4`（JDBC `characterEncoding=UTF-8`/`connectionCollation=utf8mb4_0900_ai_ci`）写入；**禁止**使用默认 latin1 的 mysql 客户端/未指定编码的连接写中文，否则会出现 UTF-8→latin1→UTF-8 双重编码乱码。
+- 连接建立后建议先执行 `SET NAMES utf8mb4;`；写入后可用 `HEX(col)` 校验（正常中文如“国”= `E59BBD`，双重编码会出现 `C3A5...` 特征）。
+- E2E 夹具仅用于测试验证；生产宿主不常驻模拟器容器/数据，需要复验时按本 README 重新启动，验证结束清理容器、H2 数据与测试夹具，保留代码模块。
+- 模拟器查询 API 返回/落库统一 UTF-8；管理 API 写入中文由 IOV-RSMS JDBC(UTF-8)+Jackson(UTF-8) 链路处理，已验证正常。

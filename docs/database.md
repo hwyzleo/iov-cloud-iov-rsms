@@ -38,3 +38,8 @@ V2 新增 7 张表并做幂等旧数据迁移（可重复执行，生产旧表�
 7. **报告子项**：`rsms_inspection_report_item` 按 `report_id` 关联，报告详情/保存支持 `items`。
 8. **审计**：平台/账号/启停/测试/车辆/补报/报警处理/导出/会话踢旧/命令等均写 `rsms_audit_log`（敏感值脱敏）。
 9. **静态检查**：`SchemaAndMapperStaticTest` 校验 V1 保留/V2 表列索引/PO-Mapper 映射/文档存在性，不依赖真实 MySQL。
+
+## 字符集与测试夹具/清理规范（2026-12-31）
+- 所有表/连接均使用 UTF-8（MySQL `utf8mb4`）；任何 DBA/测试脚本写入中文必须使用 `mysql --default-character-set=utf8mb4` 或走 IOV-RSMS 管理 API，禁止使用默认 latin1 客户端，避免 UTF-8→latin1→UTF-8 双重编码。
+- 写入后校验建议：`HEX(col)`（如“国”= `E59BBD`；双重编码特征为 `C3A5...`/`C3A6...` 等）；发现双重编码可用 `CONVERT(BINARY(CONVERT(col USING latin1)) USING utf8mb4)` 逆转（仅针对确认的双重编码值，勿对正常中文执行）。
+- E2E 夹具（`SIM-*` 服务端平台、`TEST_UNIQUE_*` 客户端实例、`E2ETEST*` 车辆）及模拟器测试设施应在验证后清理：删除相关 `rsms_*`/`tb_*` 行与 VIAM 测试映射，停止并移除模拟器容器/H2 数据；保留代码模块与 README。
