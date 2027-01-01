@@ -239,10 +239,9 @@ public class IngestionService {
                 }
             }
             vehicle.setUpdateTime(now);
-            int expectedVersion = vehicle.getRowVersion() == null ? 0 : vehicle.getRowVersion();
-            int updated = vehicleRepository.updateVehicle(vehicle, expectedVersion);
+            int updated = vehicleRepository.updateRuntimeStatus(vehicle);
             if (updated == 0) {
-                log.warn("车辆最近上报状态更新乐观锁冲突（保留报文记录）: vin={}, messageId={}", vin, messageId);
+                log.warn("车辆最近上报状态更新失败（保留报文记录）: vin={}, messageId={}", vin, messageId);
             }
         }
 

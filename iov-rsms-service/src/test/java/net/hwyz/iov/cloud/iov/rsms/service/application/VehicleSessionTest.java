@@ -79,6 +79,72 @@ class VehicleSessionTest {
     }
 
     @Test
+    @DisplayName("会话状态更新：仅调用 updateVehicleSessionStatus 不调用 updateVehicle，rowVersion 不变，ONLINE 清空异常/超时 OFFLINE/失败 ABNORMAL 不改 lastReceiveTime")
+    void sessionUpdatesUseSessionStatusMethodAndKeepRowVersion() {
+        InMemoryRsmsRepositories.Vehicle spyRepo = spy(vehicleRepo);
+        VehicleSessionService svc = new VehicleSessionService(spyRepo, new AuditService(auditRepo));
+        Instant t0 = Instant.parse("2025-06-01T04:00:00Z");
+        svc.onLogin(VIN2, "dev-1", "trace-1", "M1", t0);
+        Instant t1 = t0.plusSeconds(10);
+        svc.onHeartbeat(VIN2, "dev-1", t1);
+        Instant t2 = t0.plusSeconds(20);
+        svc.onMessage(VIN2, "REALTIME", "M3", "dev-1", t2);
+        assertEquals(1, vehicleRepo.findByVin(VIN2).orElseThrow().getRowVersion());
+        assertEquals("ONLINE", vehicleRepo.findByVin(VIN2).orElseThrow().getLastReportStatus());
+        assertNull(vehicleRepo.findByVin(VIN2).orElseThrow().getAbnormalReason());
+
+        Instant timeoutAt = t2.plusMillis(svc.getHeartbeatTimeoutMs() + 1000);
+        assertEquals(1, svc.checkTimeouts(timeoutAt).size());
+        VehicleAccess afterTimeout = vehicleRepo.findByVin(VIN2).orElseThrow();
+        assertEquals("OFFLINE", afterTimeout.getLastReportStatus());
+        assertEquals("HEARTBEAT_TIMEOUT", afterTimeout.getAbnormalReason());
+        assertEquals(1, afterTimeout.getRowVersion());
+
+        // 再次上线/心跳清空 abnormal_reason
+        Instant t3 = timeoutAt.plusSeconds(1);
+        svc.onHeartbeat(VIN2, "dev-1", t3);
+        VehicleAccess afterOnline = vehicleRepo.findByVin(VIN2).orElseThrow();
+        assertEquals("ONLINE", afterOnline.getLastReportStatus());
+        assertNull(afterOnline.getAbnormalReason());
+
+        Instant t4 = t3.plusSeconds(5);
+        svc.onLogout(VIN2, "dev-1", t4);
+        VehicleAccess afterLogout = vehicleRepo.findByVin(VIN2).orElseThrow();
+        assertEquals("OFFLINE", afterLogout.getLastReportStatus());
+        assertEquals(t4, afterLogout.getLastReceiveTime());
+
+        svc.onFailure(VIN2, "INVALID_BCC");
+        VehicleAccess afterFailure = vehicleRepo.findByVin(VIN2).orElseThrow();
+        assertEquals("ABNORMAL", afterFailure.getLastReportStatus());
+        assertEquals("INVALID_BCC", afterFailure.getAbnormalReason());
+        assertEquals(t4, afterFailure.getLastReceiveTime(), "onFailure 不改 lastReceiveTime");
+        assertEquals("APPROVED", afterFailure.getAccessStatus());
+        assertEquals(1, afterFailure.getRowVersion());
+
+        verify(spyRepo).updateVehicleSessionStatus(VIN2, "ONLINE", null, t0, t0);
+        verify(spyRepo).updateVehicleSessionStatus(VIN2, "ONLINE", null, t1, t1);
+        verify(spyRepo).updateVehicleSessionStatus(VIN2, "ONLINE", null, t2, t2);
+        verify(spyRepo).updateVehicleSessionStatus(VIN2, "OFFLINE", "HEARTBEAT_TIMEOUT", timeoutAt, timeoutAt);
+        verify(spyRepo).updateVehicleSessionStatus(VIN2, "ONLINE", null, t3, t3);
+        verify(spyRepo).updateVehicleSessionStatus(VIN2, "OFFLINE", null, t4, t4);
+        verify(spyRepo).updateVehicleSessionStatus(eq(VIN2), eq("ABNORMAL"), eq("INVALID_BCC"), isNull(), any(Instant.class));
+        verify(spyRepo, never()).updateVehicle(any(), anyInt());
+        verify(spyRepo, times(7)).updateVehicleSessionStatus(eq(VIN2), anyString(), nullable(String.class),
+                nullable(Instant.class), any(Instant.class));
+    }
+
+    @Test
+    @DisplayName("会话状态更新：车辆不存在时影响 0 行且不报错，会话内存状态仍正常维护")
+    void sessionStatusForUnknownVehicleDoesNotFail() {
+        VehicleSessionService svc = new VehicleSessionService(vehicleRepo, new AuditService(auditRepo));
+        String unknownVin = "LVGBY23E3LG000099";
+        assertDoesNotThrow(() -> svc.onLogin(unknownVin, "dev-x", "trace-x", "MX", Instant.parse("2025-06-01T04:00:00Z")));
+        assertDoesNotThrow(() -> svc.onFailure(unknownVin, "INVALID_BCC"));
+        assertNotNull(svc.get(unknownVin));
+        assertTrue(vehicleRepo.findByVin(unknownVin).isEmpty());
+    }
+
+    @Test
     @DisplayName("Ingestion 集成：车辆登入/心跳维护会话；上行调用下行应答服务；校验失败传错误码")
     void ingestionIntegration() {
         InMemoryRsmsRepositories.ServerPlatformRepo serverRepo = new InMemoryRsmsRepositories.ServerPlatformRepo();

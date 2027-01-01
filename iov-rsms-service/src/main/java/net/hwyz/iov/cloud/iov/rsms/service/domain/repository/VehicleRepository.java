@@ -20,6 +20,20 @@ public interface VehicleRepository {
 
     int updateVehicle(VehicleAccess vehicle, int expectedRowVersion);
 
+    /**
+     * 仅更新车辆运行状态列（不更新配置列，不推进/校验 row_version）。
+     * 用于高频报文接入，避免运行状态上报与配置乐观锁互相影响或覆盖配置。
+     */
+    int updateRuntimeStatus(VehicleAccess vehicle);
+
+    /**
+     * 仅更新会话相关运行状态列（上报状态/异常原因/最近接收时间/更新时间），
+     * 不更新配置列、不推进 row_version、不覆盖采样/报文/转发/应答等其它运行字段。
+     * lastReceiveTime 为 null 时不更新该列。
+     */
+    int updateVehicleSessionStatus(String vin, String reportStatus, String abnormalReason,
+                                   Instant lastReceiveTime, Instant updateTime);
+
     List<VehicleTarget> listTargetsByVin(String vin);
 
     List<VehicleTarget> listAllActiveVehicleTargets();

@@ -175,8 +175,52 @@ public final class InMemoryRsmsRepositories {
             if (existing == null) return 0;
             int current = existing.getRowVersion() == null ? 1 : existing.getRowVersion();
             if (current != expectedRowVersion) return 0;
+            if (existing != vehicle) {
+                // 仅合并配置列（非空列，与真实仓储 UpdateWrapper SET 语义一致），绝不覆盖运行状态列
+                if (vehicle.getModelCode() != null) existing.setModelCode(vehicle.getModelCode());
+                if (vehicle.getPowerType() != null) existing.setPowerType(vehicle.getPowerType());
+                if (vehicle.getTerminalId() != null) existing.setTerminalId(vehicle.getTerminalId());
+                if (vehicle.getEnterpriseCode() != null) existing.setEnterpriseCode(vehicle.getEnterpriseCode());
+                if (vehicle.getRegionCode() != null) existing.setRegionCode(vehicle.getRegionCode());
+                if (vehicle.getProtocolVersion() != null) existing.setProtocolVersion(vehicle.getProtocolVersion());
+                if (vehicle.getAccessStatus() != null) existing.setAccessStatus(vehicle.getAccessStatus());
+                if (vehicle.getEffectiveFrom() != null) existing.setEffectiveFrom(vehicle.getEffectiveFrom());
+                if (vehicle.getEffectiveTo() != null) existing.setEffectiveTo(vehicle.getEffectiveTo());
+                if (vehicle.getUpdateTime() != null) existing.setUpdateTime(vehicle.getUpdateTime());
+                if (vehicle.getUpdateBy() != null) existing.setUpdateBy(vehicle.getUpdateBy());
+            }
+            existing.setRowVersion(current + 1);
             vehicle.setRowVersion(current + 1);
-            vehicles.put(vehicle.getVin(), vehicle);
+            vehicles.put(vehicle.getVin(), existing);
+            return 1;
+        }
+
+        @Override
+        public int updateRuntimeStatus(VehicleAccess vehicle) {
+            VehicleAccess existing = vehicles.get(vehicle.getVin());
+            if (existing == null || Boolean.TRUE.equals(existing.getDeleted())) return 0;
+            if (existing != vehicle) {
+                existing.setLastReportStatus(vehicle.getLastReportStatus());
+                existing.setLastSamplingTime(vehicle.getLastSamplingTime());
+                existing.setLastReceiveTime(vehicle.getLastReceiveTime());
+                existing.setLastMessageId(vehicle.getLastMessageId());
+                existing.setLastForwardTime(vehicle.getLastForwardTime());
+                existing.setLastAckTime(vehicle.getLastAckTime());
+                existing.setAbnormalReason(vehicle.getAbnormalReason());
+                existing.setUpdateTime(vehicle.getUpdateTime());
+            }
+            return 1;
+        }
+
+        @Override
+        public int updateVehicleSessionStatus(String vin, String reportStatus, String abnormalReason,
+                                              Instant lastReceiveTime, Instant updateTime) {
+            VehicleAccess existing = vin == null ? null : vehicles.get(vin);
+            if (existing == null || Boolean.TRUE.equals(existing.getDeleted())) return 0;
+            existing.setLastReportStatus(reportStatus);
+            existing.setAbnormalReason(abnormalReason);
+            if (lastReceiveTime != null) existing.setLastReceiveTime(lastReceiveTime);
+            existing.setUpdateTime(updateTime);
             return 1;
         }
 

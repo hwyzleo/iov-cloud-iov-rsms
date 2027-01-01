@@ -7,7 +7,6 @@ import lombok.NoArgsConstructor;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import net.hwyz.iov.cloud.iov.rsms.service.common.util.IdGenerator;
-import net.hwyz.iov.cloud.iov.rsms.service.domain.model.VehicleAccess;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.repository.VehicleRepository;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -145,13 +144,8 @@ public class VehicleSessionService {
         }
         session.setFailureCount((session.getFailureCount() == null ? 0 : session.getFailureCount()) + 1);
         session.setLastMessageType("FAILURE:" + (reason == null ? "UNKNOWN" : reason));
-        VehicleAccess vehicle = vehicleRepository.findByVin(vin).orElse(null);
-        if (vehicle != null) {
-            vehicle.setLastReportStatus("ABNORMAL");
-            vehicle.setAbnormalReason(reason == null ? "会话处理失败" : reason);
-            vehicle.setUpdateTime(Instant.now());
-            vehicleRepository.updateVehicle(vehicle, vehicle.getRowVersion() == null ? 1 : vehicle.getRowVersion());
-        }
+        vehicleRepository.updateVehicleSessionStatus(vin, "ABNORMAL",
+                reason == null ? "会话处理失败" : reason, null, Instant.now());
     }
 
     public VehicleSession get(String vin) {
@@ -202,14 +196,7 @@ public class VehicleSessionService {
 
     private void updateVehicleOnline(String vin, boolean online, String abnormalReason, Instant at) {
         if (vin == null) return;
-        VehicleAccess vehicle = vehicleRepository.findByVin(vin).orElse(null);
-        if (vehicle == null) return;
-        vehicle.setLastReceiveTime(at);
-        vehicle.setLastReportStatus(online ? "ONLINE" : "OFFLINE");
-        if (abnormalReason != null) vehicle.setAbnormalReason(abnormalReason);
-        else if (online) vehicle.setAbnormalReason(null);
-        vehicle.setUpdateTime(at);
-        int version = vehicle.getRowVersion() == null ? 1 : vehicle.getRowVersion();
-        vehicleRepository.updateVehicle(vehicle, version);
+        vehicleRepository.updateVehicleSessionStatus(vin, online ? "ONLINE" : "OFFLINE",
+                abnormalReason, at, at);
     }
 }

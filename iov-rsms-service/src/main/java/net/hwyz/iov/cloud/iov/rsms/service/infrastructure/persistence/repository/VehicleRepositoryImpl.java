@@ -69,12 +69,57 @@ public class VehicleRepositoryImpl implements VehicleRepository {
 
     @Override
     public int updateVehicle(VehicleAccess vehicle, int expectedRowVersion) {
-        VehicleAccessPo po = PoConverter.copy(vehicle, VehicleAccessPo::new);
-        po.setId(null);
-        po.setRowVersion(expectedRowVersion + 1);
-        if (po.getUpdateTime() == null) po.setUpdateTime(Instant.now());
-        return accessMapper.update(po, new UpdateWrapper<VehicleAccessPo>()
-                .eq("vin", vehicle.getVin()).eq("row_version", expectedRowVersion).eq("deleted", 0));
+        Instant updateTime = vehicle.getUpdateTime() == null ? Instant.now() : vehicle.getUpdateTime();
+        UpdateWrapper<VehicleAccessPo> wrapper = new UpdateWrapper<VehicleAccessPo>()
+                .eq("vin", vehicle.getVin())
+                .eq("row_version", expectedRowVersion)
+                .eq("deleted", 0)
+                .set("row_version", expectedRowVersion + 1)
+                .set("update_time", updateTime);
+        // 仅更新配置列，绝不覆盖并发写入的运行状态列（last_* / abnormal_reason）
+        if (vehicle.getModelCode() != null) wrapper.set("model_code", vehicle.getModelCode());
+        if (vehicle.getPowerType() != null) wrapper.set("power_type", vehicle.getPowerType());
+        if (vehicle.getTerminalId() != null) wrapper.set("terminal_id", vehicle.getTerminalId());
+        if (vehicle.getEnterpriseCode() != null) wrapper.set("enterprise_code", vehicle.getEnterpriseCode());
+        if (vehicle.getRegionCode() != null) wrapper.set("region_code", vehicle.getRegionCode());
+        if (vehicle.getProtocolVersion() != null) wrapper.set("protocol_version", vehicle.getProtocolVersion());
+        if (vehicle.getAccessStatus() != null) wrapper.set("access_status", vehicle.getAccessStatus());
+        if (vehicle.getEffectiveFrom() != null) wrapper.set("effective_from", vehicle.getEffectiveFrom());
+        if (vehicle.getEffectiveTo() != null) wrapper.set("effective_to", vehicle.getEffectiveTo());
+        if (vehicle.getUpdateBy() != null) wrapper.set("update_by", vehicle.getUpdateBy());
+        return accessMapper.update(null, wrapper);
+    }
+
+    @Override
+    public int updateRuntimeStatus(VehicleAccess vehicle) {
+        Instant updateTime = vehicle.getUpdateTime() == null ? Instant.now() : vehicle.getUpdateTime();
+        return accessMapper.update(null, new UpdateWrapper<VehicleAccessPo>()
+                .eq("vin", vehicle.getVin())
+                .eq("deleted", 0)
+                .set("last_report_status", vehicle.getLastReportStatus())
+                .set("last_sampling_time", vehicle.getLastSamplingTime())
+                .set("last_receive_time", vehicle.getLastReceiveTime())
+                .set("last_message_id", vehicle.getLastMessageId())
+                .set("last_forward_time", vehicle.getLastForwardTime())
+                .set("last_ack_time", vehicle.getLastAckTime())
+                .set("abnormal_reason", vehicle.getAbnormalReason())
+                .set("update_time", updateTime));
+    }
+
+    @Override
+    public int updateVehicleSessionStatus(String vin, String reportStatus, String abnormalReason,
+                                          Instant lastReceiveTime, Instant updateTime) {
+        Instant at = updateTime == null ? Instant.now() : updateTime;
+        UpdateWrapper<VehicleAccessPo> wrapper = new UpdateWrapper<VehicleAccessPo>()
+                .eq("vin", vin)
+                .eq("deleted", 0)
+                .set("last_report_status", reportStatus)
+                .set("abnormal_reason", abnormalReason)
+                .set("update_time", at);
+        if (lastReceiveTime != null) {
+            wrapper.set("last_receive_time", lastReceiveTime);
+        }
+        return accessMapper.update(null, wrapper);
     }
 
     @Override
