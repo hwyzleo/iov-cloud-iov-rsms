@@ -135,3 +135,42 @@ IOV-RSMS 后端以内网 HTTP 代理模拟器查询/配置 API（默认 `rsms.si
 - **ID 规范化**：模拟器侧 `frame.id` 为 Long，代理响应 `frames.records[].id`、`frames/{id}.frame.id`、`check-results.records[].id`、`export.records[].id` 统一输出为 JSON string（19 位雪花 ID 不丢精度）；`sessionId`/`vin` 等保持字符串，`total/pageNum/pageSize/responseAckCode/delayMs/port` 等普通数值保持 number。
 - **脱敏**：`config` 仅返回白名单字段（`policy,delayMs,rateLimitMaxPerWindow,rateLimitWindowMs,invalidFrameAction,host,port,protocolVersion,expectedUniqueCodes,expectedUsername,expectedPasswordConfigured,persistenceEnabled,tablePrefix,retentionDays`）；`expectedUniqueCodes` 逗号逐项首尾脱敏、`expectedUsername` 保留首尾（长度<=2 为 `***`、未配置为 `未配置`）；`apiToken/api_token/password/expectedPassword` 等字段直接删除/不返回，会话 `username` 兜底脱敏。
 - **审计**：`PUT /simulator/config` 在线成功时调用 `AuditService.success(operator,"SIMULATOR_CONFIG_UPDATE","SIMULATOR","default",before,after)` 写入 `rsms_audit_log`，`before/after` 仅含上述 5 个可编辑字段（脱敏快照），`operator` 取自 `OperatorResolver.currentOperator()`；同时保留 `@Log(title="模拟器配置", businessType=UPDATE, excludeParamNames={"token","apiToken","password","expectedPassword"})`。离线不写成功审计。
+
+## 8. 行政区划选项 `/regions/options`（IOV-RSMS CR-005）
+
+| 方法 | 路径 | 权限点 | 说明 |
+|---|---|---|---|
+| GET | `/regions/options` | 登录态 + 以下任一：`iov:rsms:vehicle:list`、`iov:rsms:serverPlatform:list`、`iov:rsms:clientPlatform:list` | 行政区划下拉选项（省/市/县），按 `code` 升序；**不新增权限点** |
+
+**请求参数**（query）：
+
+| 参数 | 必填 | 说明 |
+|---|---|---|
+| `level` | 是 | 层级：`PROVINCE`/`CITY`/`COUNTY`（trim + 忽略大小写）；缺失/非法返回 HTTP 400 `610001` |
+| `parentCode` | 否 | 6 位上级区划码：`CITY` 传省码（如 `440000`），`COUNTY` 传市码（如 `440300`）；`PROVINCE` 忽略该参数；`CITY`/`COUNTY` 为空/空白返回空数组 `[]`；非空但非 6 位数字返回 HTTP 400 `610001` |
+| `keyword` | 否 | 关键字，trim 后大小写不敏感模糊匹配 `code`/`name`/`fullName`；空/空白不过滤 |
+| `limit` | 否 | 默认 20；`<=0` 按 20；`>50` 截断为 50 |
+
+**权限语义**：使用框架 `@RequiresPermissions(value={三个列表权限}, logical=Logical.OR)`（由 `PreAuthorizeAspect` 切面校验），与契约 `hasAnyAuthority` 语义等价；未登录或无任一权限返回 HTTP 403 + `610006`。
+
+**响应**：`ApiResponse<List<RegionOption>>`，HTTP 200；元素字段：
+
+`code`(6 位)、`name`、`fullName`、`level`、`parentCode`(6 位，省级为 null)、`provinceCode`(6 位)、`cityCode`(6 位，省级为 null)、`provinceName`、`cityName`(省级为 null)。
+
+- 数据源：Feign 调用 EDD-DICT `DictionaryService#getDictionary("province"/"city"/"county")` 组装；不调用 IOV-ES。
+- 代码统一 6 位：省 `2 位码+"0000"`（`11`→`110000`），市 `4 位码+"00"`（`4403`→`440300`），县 6 位原样（`440305`→`440305`）；字典 items 中的 String/Number 字段安全转字符串。
+- `fullName` 规则：省为名称；市为 `省 市`；县为 `省 市 县`；市名为 `市辖区`/`县`/`省直辖县级行政区划`/`自治区直辖县级行政区划` 或与省同名时省略市段（如北京市 `市辖区` 的 `fullName=北京市`，南山区 `fullName=广东省 深圳市 南山区`）。
+- 虚拟县级节点：无真实县级子节点的地级市合成 `level=COUNTY`、`code=4 位市码+"00"`（如东莞市 `441900`）、`parentCode=对应 6 位市码`、`name/fullName=市级名称/fullName`，保证前端选到区县不空。
+- `CITY` 过滤匹配 `parentCode` 前 2 位（6 位省码 `44xxxx` → 市级 `44xx` 区划）；`COUNTY` 过滤匹配 `parentCode` 前 4 位（6 位市码 `4403xx` → 县级 `4403xx`）。
+
+示例：`GET /regions/options?level=COUNTY&parentCode=440300&keyword=南山&limit=20`
+
+```json
+{"code":"000000","message":"成功","data":[{"code":"440305","name":"南山区","fullName":"广东省 深圳市 南山区","level":"COUNTY","parentCode":"440300","provinceCode":"440000","cityCode":"440300","provinceName":"广东省","cityName":"深圳市"}],"traceId":null,"timestamp":1735689600000}
+```
+
+**缓存与降级**：
+- 缓存分层：本地内存目录快照 TTL 10min → Redis `iov:rsms:region:catalog` 完整快照 JSON（含 `version`/`loadedAt`/`nodes`，物理及逻辑 TTL 1h）→ EDD-DICT 三字典。本地命中不读 Redis/不打 Feign；本地过期后 Redis 有效则回填本地；Redis 无/过期才调用 EDD-DICT 并写 Redis(1h)+本地(10min)。Redis 读写异常降级不影响主流程。
+- 负缓存 30s：EDD-DICT 异常/超时/任一字典为 null 或 items 缺失/为空/无法组装时记录负缓存 30s；期间再次请求直接返回 `610004` 且不再调用 Feign；30s 后允许重试。
+- **降级语义（本接口特例）**：依赖不可用时返回 **HTTP 200** + 业务错误信封 `{"code":"610004","message":"行政区划字典服务暂不可用"}`（不使用 503/500）；其他接口 `610004` 仍沿用 HTTP 503。
+- 缓存 TTL 可通过 `rsms.region.cache-ttl`（Redis 默认 1h）、`rsms.region.local-cache-ttl`（本地默认 10min）、`rsms.region.negative-cache-ttl`（负缓存默认 30s）配置，默认值即满足 CR 要求。

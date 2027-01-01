@@ -16,6 +16,7 @@
 
     <properties>
         <rsms.version>0.0.1-SNAPSHOT</rsms.version>
+        <edd.dict.version>0.0.1-SNAPSHOT</edd.dict.version>
     </properties>
 
     <dependencies>
@@ -23,6 +24,12 @@
             <groupId>net.hwyz.iov.cloud.iov</groupId>
             <artifactId>iov-rsms-api</artifactId>
             <version>${rsms.version}</version>
+        </dependency>
+        <!-- EDD-DICT 行政区划字典 Feign API（IOV-RSMS CR-005，父 POM 未管理版本，显式指定） -->
+        <dependency>
+            <groupId>net.hwyz.iov.cloud.edd</groupId>
+            <artifactId>edd-dict-api</artifactId>
+            <version>${edd.dict.version}</version>
         </dependency>
         <!-- P1 国密算法（SM2/SM4；RSA/AES 使用 JDK 内置） -->
         <dependency>

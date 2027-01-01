@@ -1,5 +1,6 @@
 package net.hwyz.iov.cloud.iov.rsms.service.adapter.web;
 
+import net.hwyz.iov.cloud.framework.security.annotation.Logical;
 import net.hwyz.iov.cloud.framework.security.annotation.RequiresPermissions;
 import net.hwyz.iov.cloud.iov.rsms.api.error.RsmsErrorCode;
 import net.hwyz.iov.cloud.iov.rsms.service.adapter.web.controller.mpt.*;
@@ -495,7 +496,8 @@ class RsmsApiContractTest {
                 "iov:rsms:report:edit", "iov:rsms:report:delete", "iov:rsms:report:export"));
         List<Class<?>> controllers = List.of(ServerPlatformController.class, ClientPlatformController.class,
                 VehicleController.class, MessageController.class, ResendTaskController.class,
-                AlarmController.class, ReportController.class, OpsController.class);
+                AlarmController.class, ReportController.class, OpsController.class,
+                MptRsmsRegionController.class);
         Set<String> actual = new HashSet<>();
         int endpoints = 0;
         for (Class<?> controller : controllers) {
@@ -506,8 +508,12 @@ class RsmsApiContractTest {
                 endpoints++;
                 RequiresPermissions perm = method.getAnnotation(RequiresPermissions.class);
                 assertNotNull(perm, controller.getSimpleName() + "." + method.getName() + " 缺少 @RequiresPermissions");
-                assertEquals(1, perm.value().length);
-                actual.add(perm.value()[0]);
+                if (perm.logical() == Logical.OR) {
+                    actual.addAll(Arrays.asList(perm.value()));
+                } else {
+                    assertEquals(1, perm.value().length);
+                    actual.add(perm.value()[0]);
+                }
             }
         }
         assertEquals(expected, actual, "权限点必须与共享契约完全一致");
