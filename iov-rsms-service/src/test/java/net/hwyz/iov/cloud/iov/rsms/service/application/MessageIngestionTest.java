@@ -254,6 +254,61 @@ class MessageIngestionTest {
     }
 
     @Test
+    @DisplayName("WARNING 特殊值计数帧（生产 msg 5348）：照常入库/推进最新采样/ONLINE/转发，不置 ABNORMAL")
+    void warningSpecialCountFrameIngestedAndRouted() {
+        String productionVin = "HWYZTEST900000001";
+        Instant productionTime = Instant.parse("2027-01-01T12:56:24Z");
+        vehicleRepo.insertVehicle(VehicleAccess.builder()
+                .vin(productionVin).modelCode("MODEL_X").powerType("PURE_ELECTRIC").terminalId("T1")
+                .enterpriseCode("ENT1").regionCode("310000").protocolVersion("2025").accessStatus("APPROVED")
+                .effectiveFrom(TIME.minusSeconds(3600)).lastReportStatus("NEVER").rowVersion(1).deleted(false)
+                .build());
+        byte[] raw = HexUtils.fromHex("242402fe4857595a544553543930303030303030310100351b010114381801ffffff0000ffffffff007affffffffffffff02ff05ffffffffffffffffffff06ffffffffffffffffffff07ff08ff5f");
+        IngestResult result = ingestionService.ingestRaw(raw, "trace-special", "env-special", "dev-1", productionTime);
+
+        assertTrue(result.isAccepted());
+        assertEquals(ValidationStatus.WARNING, result.getValidationStatus());
+        assertNull(result.getErrorCode());
+        assertNull(result.getErrorMessage());
+        assertTrue(result.getAnomalies().stream().noneMatch(a -> "ERROR".equalsIgnoreCase(a.getSeverity())));
+        assertTrue(result.getAnomalies().stream().noneMatch(a -> "FIELD_OUT_OF_RANGE".equals(a.getAnomalyType())));
+        assertTrue(result.getAnomalies().stream().anyMatch(a -> "INVALID_VALUE".equals(a.getAnomalyType())
+                && "DRIVE_MOTOR.motorCount".equals(a.getFieldName()) && "WARN".equalsIgnoreCase(a.getSeverity())));
+        assertEquals("WARNING", result.getMessage().getValidationStatus());
+
+        assertFalse(result.getDeliveries().isEmpty(), "WARNING 帧仍应路由投递");
+        assertEquals("SENT", result.getDeliveries().get(0).getStatus());
+
+        VehicleAccess vehicle = vehicleRepo.findByVin(productionVin).orElseThrow();
+        assertEquals(productionTime, vehicle.getLastSamplingTime());
+        assertEquals(result.getMessage().getMessageId(), vehicle.getLastMessageId());
+        assertEquals("ONLINE", vehicle.getLastReportStatus());
+        assertNull(vehicle.getAbnormalReason(), "WARNING 不应写 abnormalReason");
+        assertNotNull(vehicle.getLastForwardTime());
+    }
+
+    @Test
+    @DisplayName("真正越界计数（motorCount=0）仍 INVALID：不推进最新采样/不转发/ABNORMAL 带原因")
+    void outOfRangeCountStillInvalidNotRouted() {
+        byte[] raw = wrap(ProtocolVersion.V2025, 0x02, 0xFE, VIN2,
+                realtime2025(vehicle2025(), item(0x02, b().u8(0).build())));
+        IngestResult result = ingestionService.ingestRaw(raw, "trace-oor", null, null, TIME.plusSeconds(2));
+
+        assertEquals(ValidationStatus.INVALID, result.getValidationStatus());
+        assertEquals("FIELD_OUT_OF_RANGE", result.getErrorCode());
+        assertNotNull(result.getErrorMessage());
+        assertTrue(result.getAnomalies().stream().anyMatch(a -> "FIELD_OUT_OF_RANGE".equals(a.getAnomalyType())
+                && "ERROR".equalsIgnoreCase(a.getSeverity())));
+        assertTrue(result.getDeliveries().isEmpty(), "INVALID 帧不路由投递");
+
+        VehicleAccess vehicle = vehicleRepo.findByVin(VIN2).orElseThrow();
+        assertNull(vehicle.getLastSamplingTime(), "INVALID 帧不推进最新有效采样");
+        assertEquals("ABNORMAL", vehicle.getLastReportStatus());
+        assertNotNull(vehicle.getAbnormalReason());
+        assertTrue(vehicle.getAbnormalReason().contains("FIELD_OUT_OF_RANGE"));
+    }
+
+    @Test
     @DisplayName("MessageValidator 直接校验：时间非法/缺失/漂移/特殊值")
     void validatorDirect() {
         GbPacket p = new Gb32960Parser().parse(goldenRealtime());

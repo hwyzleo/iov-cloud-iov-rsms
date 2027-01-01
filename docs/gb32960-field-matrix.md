@@ -29,6 +29,8 @@
 - 原文字段说明普遍定义：单字节 `0xFE`=异常、`0xFF`=无效；WORD/DWORD 为 `0xFF..FE`=异常、`0xFF..FF`=无效。
 - 解析器统一保留 `raw`/`rawHex` 原始字节，并将 `derived` 置空、`quality` 标记 `ABNORMAL`/`INVALID`；**绝不把特殊值当正常数值**。
 - 校验器对 `ABNORMAL`/特殊异常值写入 `rsms_message_anomaly`，报文与原始字节仍完整入库。
+- **计数/长度字段特殊值语义（列表/循环次数字段统一处理）**：`motorCount`、`bmsCount`、`bms{i}.packCount`、`energyStorageSubsystemCount`、`energyStorageEncodeLength`、`temperatureProbeCount`、`generalAlarmFaultCount`、N1~N4 故障总数、`packCount`、`minParallelUnitTotal`、`temperatureProbeTotal`、`stackCount`、`coolingWaterOutletProbeTotal`、`cellTotal`、`subsystemCount`、`frameCellTotal`、`customDataLength`、`keyLength`、`parameterCount`、`domainLength` 等字段为 `0xFE`/`0xFF`（WORD 为 `0xFFFE`/`0xFFFF`）时，仍按 `addByteNumber`/`addWordNumber` 记录原始值与 `ABNORMAL`/`INVALID` 质量（`derived` 为空），**不视为帧结构错误、不 `ParseAbort`**；依赖该数量的列表/数组按 **0 条目**跳过（长度字段按 0 字节跳过、域名为空串），继续解析后续字段与后续信息项，避免整帧丢失。校验器将字段级 `ABNORMAL`/`INVALID` 映射为 `ABNORMAL_VALUE`/`INVALID_VALUE`（WARN），整帧判定为 `WARNING`（非 `INVALID`），照常入库、推进车辆最新采样时间并路由转发。
+- **真正越界仍判 INVALID**：有效数值但超出字段合法范围（如 `motorCount=0`、`bmsCount>20`、`packCount>50`、`frameCellTotal>200`、`probeCount>65531`、`parameterCount>252`、`customDataLength=0` 等，且非上述特殊值）仍按 `FIELD_OUT_OF_RANGE`（ERROR）中止解析并判整帧 `INVALID`，保持原格式错误判定。
 - 例外/待核验：2016 表B.4（整车累计里程）OCR 出现 `FE FE FF FE / FF FF FE FF` 的非标准组合，本文按通用 `FF FF FF FE` 异常、`FF FF FF FF` 无效实现，并列入 §9 待核验项。
 
 ## 2. 命令标识（Command Flag）

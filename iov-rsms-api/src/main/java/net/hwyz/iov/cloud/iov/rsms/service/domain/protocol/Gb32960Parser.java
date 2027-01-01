@@ -309,19 +309,26 @@ public class Gb32960Parser {
         if (version == ProtocolVersion.V2025) {
             int bmsCount = c.u8();
             f.addByteNumber("bmsCount", bmsCount, 0, 20, 1, 0, null);
-            if (FieldCollector.qualityOfByte(bmsCount) != FieldQuality.VALID || bmsCount > 20) {
+            int effectiveBmsCount = bmsCount;
+            if (isSpecialByte(bmsCount)) {
+                effectiveBmsCount = 0;
+            } else if (bmsCount > 20) {
                 throw new ParseAbort("FIELD_OUT_OF_RANGE", "bmsCount", String.format("%02x", bmsCount),
                         "电池管理系统数异常/无效或超出 0~20，无法继续解析包编码");
             }
             List<Integer> packCounts = new ArrayList<>();
-            for (int i = 0; i < bmsCount; i++) {
+            for (int i = 0; i < effectiveBmsCount; i++) {
                 int m = c.u8();
-                f.addByteNumber("bms" + (i + 1) + ".packCount", m, 0, 50, 1, 0, null);
-                if (FieldCollector.qualityOfByte(m) != FieldQuality.VALID || m > 50) {
-                    throw new ParseAbort("FIELD_OUT_OF_RANGE", "bms" + (i + 1) + ".packCount",
+                String packCountKey = "bms" + (i + 1) + ".packCount";
+                f.addByteNumber(packCountKey, m, 0, 50, 1, 0, null);
+                if (isSpecialByte(m)) {
+                    packCounts.add(0);
+                } else if (m > 50) {
+                    throw new ParseAbort("FIELD_OUT_OF_RANGE", packCountKey,
                             String.format("%02x", m), "BMS 对应动力蓄电池包个数异常/无效或超出 0~50");
+                } else {
+                    packCounts.add(m);
                 }
-                packCounts.add(m);
             }
             int totalPack = 0;
             for (int i = 0; i < packCounts.size(); i++) {
@@ -337,21 +344,24 @@ public class Gb32960Parser {
             f.addByteNumber("energyStorageSubsystemCount", subsystemCount, 0, 250, 1, 0, null);
             int encodeLen = c.u8();
             f.addByteNumber("energyStorageEncodeLength", encodeLen, 0, 50, 1, 0, null);
-            if (FieldCollector.qualityOfByte(subsystemCount) != FieldQuality.VALID || subsystemCount > 250
-                    || FieldCollector.qualityOfByte(encodeLen) != FieldQuality.VALID || encodeLen > 50) {
+            boolean subsystemSpecial = isSpecialByte(subsystemCount);
+            boolean encodeLenSpecial = isSpecialByte(encodeLen);
+            if ((!subsystemSpecial && subsystemCount > 250) || (!encodeLenSpecial && encodeLen > 50)) {
                 throw new ParseAbort("FIELD_OUT_OF_RANGE", "energyStorageSubsystemCount",
                         subsystemCount + "/" + encodeLen, "2016 可充电储能子系统数/编码长度异常或超范围");
             }
-            int totalCodes = subsystemCount * encodeLen;
+            // 特殊值(0xFE/0xFF)按 0 条子系统/0 字节编码跳过，继续解析后续数据单元
+            int effectiveSubsystemCount = subsystemSpecial ? 0 : subsystemCount;
+            int effectiveEncodeLen = (subsystemSpecial || encodeLenSpecial) ? 0 : encodeLen;
+            int totalCodes = effectiveSubsystemCount * effectiveEncodeLen;
             if (totalCodes > 0) {
-                int available = Math.min(totalCodes, c.remaining());
-                if (available < totalCodes) {
+                if (totalCodes > c.remaining()) {
                     throw new ParseAbort("TRUNCATED_DATA_UNIT", "energyStorageCodes", null,
                             "2016 可充电储能系统编码不足 n*m 字节");
                 }
                 Cursor codeCursor = c.subCursor(totalCodes);
-                for (int i = 0; i < subsystemCount; i++) {
-                    String code = encodeLen == 0 ? "" : codeCursor.asciiTrim(encodeLen);
+                for (int i = 0; i < effectiveSubsystemCount; i++) {
+                    String code = effectiveEncodeLen == 0 ? "" : codeCursor.asciiTrim(effectiveEncodeLen);
                     f.addString("energyStorageSubsystem" + (i + 1) + ".code", code);
                 }
             }
@@ -455,15 +465,21 @@ public class Gb32960Parser {
     private SignatureInfo parseSignature(Cursor c, GbPacket packet) {
         int type = c.u8();
         int rLen = c.u16();
-        if (rLen > c.remaining()) {
+        int effectiveRLen = rLen;
+        if (isSpecialWord(rLen)) {
+            effectiveRLen = 0;
+        } else if (rLen > c.remaining()) {
             throw new ParseAbort("TRUNCATED_DATA_UNIT", "signature.r", String.valueOf(rLen), "签名 R 值长度超出剩余字节");
         }
-        byte[] r = c.bytes(rLen);
+        byte[] r = c.bytes(effectiveRLen);
         int sLen = c.u16();
-        if (sLen > c.remaining()) {
+        int effectiveSLen = sLen;
+        if (isSpecialWord(sLen)) {
+            effectiveSLen = 0;
+        } else if (sLen > c.remaining()) {
             throw new ParseAbort("TRUNCATED_DATA_UNIT", "signature.s", String.valueOf(sLen), "签名 S 值长度超出剩余字节");
         }
-        byte[] s = c.bytes(sLen);
+        byte[] s = c.bytes(effectiveSLen);
         SignatureInfo info = new SignatureInfo();
         info.setPresent(true);
         info.setSignatureType(type);
@@ -640,12 +656,14 @@ public class Gb32960Parser {
     private void parseMotor2025(Cursor c, FieldCollector f) {
         int count = c.u8();
         f.addByteNumber("motorCount", count, 1, 253, 1, 0, null);
-        FieldQuality q = FieldCollector.qualityOfByte(count);
-        if (q != FieldQuality.VALID || count > 253) {
+        int effectiveCount = count;
+        if (isSpecialByte(count)) {
+            effectiveCount = 0;
+        } else if (count < 1 || count > 253) {
             throw new ParseAbort("FIELD_OUT_OF_RANGE", "motorCount", String.format("%02x", count),
                     "驱动电机个数异常/无效或超出 1~253");
         }
-        for (int i = 1; i <= count; i++) {
+        for (int i = 1; i <= effectiveCount; i++) {
             String p = "motor" + i + ".";
             f.addByteNumber(p + "sequence", c.u8(), 1, 253, 1, 0, null);
             f.addByteEnum(p + "status", c.u8(), MOTOR_STATE);
@@ -659,12 +677,14 @@ public class Gb32960Parser {
     private void parseMotor2016(Cursor c, FieldCollector f) {
         int count = c.u8();
         f.addByteNumber("motorCount", count, 1, 253, 1, 0, null);
-        FieldQuality q = FieldCollector.qualityOfByte(count);
-        if (q != FieldQuality.VALID || count > 253) {
+        int effectiveCount = count;
+        if (isSpecialByte(count)) {
+            effectiveCount = 0;
+        } else if (count < 1 || count > 253) {
             throw new ParseAbort("FIELD_OUT_OF_RANGE", "motorCount", String.format("%02x", count),
                     "驱动电机个数异常/无效或超出 1~253");
         }
-        for (int i = 1; i <= count; i++) {
+        for (int i = 1; i <= effectiveCount; i++) {
             String p = "motor" + i + ".";
             f.addByteNumber(p + "sequence", c.u8(), 1, 253, 1, 0, null);
             f.addByteEnum(p + "status", c.u8(), MOTOR_STATE);
@@ -695,13 +715,15 @@ public class Gb32960Parser {
         f.addWordNumber("fuelConsumptionRate", c.u16(), 0, 60000, 0.01, 0, "kg/100km");
         int probeCount = c.u16();
         f.addWordNumber("temperatureProbeCount", probeCount, 0, 65531, 1, 0, null);
-        FieldQuality pq = FieldCollector.qualityOfWord(probeCount);
-        if (pq != FieldQuality.VALID || probeCount > 65531) {
+        int effectiveProbeCount = probeCount;
+        if (isSpecialWord(probeCount)) {
+            effectiveProbeCount = 0;
+        } else if (probeCount > 65531) {
             throw new ParseAbort("FIELD_OUT_OF_RANGE", "temperatureProbeCount", String.valueOf(probeCount),
                     "2016 燃料电池温度探针总数异常/无效");
         }
         List<Integer> temps = new ArrayList<>();
-        for (int i = 0; i < probeCount; i++) {
+        for (int i = 0; i < effectiveProbeCount; i++) {
             temps.add(c.u8());
         }
         f.addByteArray("probeTemperatures", temps, 0, 240, 1, -40.0, "℃");
@@ -787,14 +809,16 @@ public class Gb32960Parser {
         if (v2025) {
             int n5 = c.u8();
             f.addByteNumber("generalAlarmFaultCount", n5, 0, 253, 1, 0, null);
-            FieldQuality q5 = FieldCollector.qualityOfByte(n5);
-            if (q5 != FieldQuality.VALID || n5 > 253) {
+            int effectiveN5 = n5;
+            if (isSpecialByte(n5)) {
+                effectiveN5 = 0;
+            } else if (n5 > 253) {
                 throw new ParseAbort("FIELD_OUT_OF_RANGE", "generalAlarmFaultCount", String.format("%02x", n5),
                         "通用报警故障总数异常/无效或超出 0~253");
             }
             List<Map<String, Object>> pairs = new ArrayList<>();
             List<Integer> flat = new ArrayList<>();
-            for (int i = 0; i < n5; i++) {
+            for (int i = 0; i < effectiveN5; i++) {
                 int bit = c.u8();
                 int faultLevel = c.u8();
                 Map<String, Object> pair = new LinkedHashMap<>();
@@ -817,13 +841,15 @@ public class Gb32960Parser {
     private void readFaultList(Cursor c, FieldCollector f, String prefix, int maxCount) {
         int count = c.u8();
         f.addByteNumber(prefix + "Count", count, 0, maxCount, 1, 0, null);
-        FieldQuality q = FieldCollector.qualityOfByte(count);
-        if (q != FieldQuality.VALID || count > maxCount) {
+        int effectiveCount = count;
+        if (isSpecialByte(count)) {
+            effectiveCount = 0;
+        } else if (count > maxCount) {
             throw new ParseAbort("FIELD_OUT_OF_RANGE", prefix + "Count", String.format("%02x", count),
                     "故障总数异常/无效或超出有效范围");
         }
         List<Long> codes = new ArrayList<>();
-        for (int i = 0; i < count; i++) {
+        for (int i = 0; i < effectiveCount; i++) {
             codes.add(c.u32());
         }
         f.addRaw(prefix + "Codes", codes, null, codes, null, FieldQuality.VALID);
@@ -832,25 +858,29 @@ public class Gb32960Parser {
     private void parseMinParallelVoltage2025(Cursor c, FieldCollector f) {
         int packCount = c.u8();
         f.addByteNumber("packCount", packCount, 0, 50, 1, 0, null);
-        FieldQuality q = FieldCollector.qualityOfByte(packCount);
-        if (q != FieldQuality.VALID || packCount > 50) {
+        int effectivePackCount = packCount;
+        if (isSpecialByte(packCount)) {
+            effectivePackCount = 0;
+        } else if (packCount > 50) {
             throw new ParseAbort("FIELD_OUT_OF_RANGE", "packCount", String.format("%02x", packCount),
                     "动力蓄电池包个数异常/无效或超出 0~50");
         }
-        for (int i = 1; i <= packCount; i++) {
+        for (int i = 1; i <= effectivePackCount; i++) {
             String p = "pack" + i + ".";
             f.addByteNumber(p + "packNo", c.u8(), 1, 50, 1, 0, null);
             f.addWordNumber(p + "packVoltage", c.u16(), 0, 60000, 0.1, 0, "V");
             f.addWordNumber(p + "packCurrent", c.u16(), 0, 60000, 0.1, -3000.0, "A");
             int n = c.u16();
             f.addWordNumber(p + "minParallelUnitTotal", n, 1, 65531, 1, 0, null);
-            FieldQuality nq = FieldCollector.qualityOfWord(n);
-            if (nq != FieldQuality.VALID || n < 1 || n > 65531) {
+            int effectiveN = n;
+            if (isSpecialWord(n)) {
+                effectiveN = 0;
+            } else if (n < 1 || n > 65531) {
                 throw new ParseAbort("FIELD_OUT_OF_RANGE", p + "minParallelUnitTotal", String.valueOf(n),
                         "最小并联单元总数异常/无效或超出 1~65531");
             }
             List<Long> voltages = new ArrayList<>();
-            for (int j = 0; j < n; j++) {
+            for (int j = 0; j < effectiveN; j++) {
                 voltages.add((long) c.u16());
             }
             f.addWordArray(p + "minParallelUnitVoltages", voltages, 0, 60000, 0.001, 0, "V");
@@ -860,23 +890,27 @@ public class Gb32960Parser {
     private void parseBatteryTemperature2025(Cursor c, FieldCollector f) {
         int packCount = c.u8();
         f.addByteNumber("packCount", packCount, 0, 50, 1, 0, null);
-        FieldQuality q = FieldCollector.qualityOfByte(packCount);
-        if (q != FieldQuality.VALID || packCount > 50) {
+        int effectivePackCount = packCount;
+        if (isSpecialByte(packCount)) {
+            effectivePackCount = 0;
+        } else if (packCount > 50) {
             throw new ParseAbort("FIELD_OUT_OF_RANGE", "packCount", String.format("%02x", packCount),
                     "动力蓄电池包个数异常/无效或超出 0~50");
         }
-        for (int i = 1; i <= packCount; i++) {
+        for (int i = 1; i <= effectivePackCount; i++) {
             String p = "pack" + i + ".";
             f.addByteNumber(p + "packNo", c.u8(), 1, 50, 1, 0, null);
             int n = c.u16();
             f.addWordNumber(p + "temperatureProbeTotal", n, 1, 65531, 1, 0, null);
-            FieldQuality nq = FieldCollector.qualityOfWord(n);
-            if (nq != FieldQuality.VALID || n < 1 || n > 65531) {
+            int effectiveN = n;
+            if (isSpecialWord(n)) {
+                effectiveN = 0;
+            } else if (n < 1 || n > 65531) {
                 throw new ParseAbort("FIELD_OUT_OF_RANGE", p + "temperatureProbeTotal", String.valueOf(n),
                         "温度探针个数异常/无效或超出 1~65531");
             }
             List<Integer> temps = new ArrayList<>();
-            for (int j = 0; j < n; j++) {
+            for (int j = 0; j < effectiveN; j++) {
                 temps.add(c.u8());
             }
             f.addByteArray(p + "probeTemperatures", temps, 0, 250, 1, -40.0, "℃");
@@ -886,12 +920,14 @@ public class Gb32960Parser {
     private void parseFuelStack2025(Cursor c, FieldCollector f) {
         int count = c.u8();
         f.addByteNumber("stackCount", count, 1, 253, 1, 0, null);
-        FieldQuality q = FieldCollector.qualityOfByte(count);
-        if (q != FieldQuality.VALID || count < 1 || count > 253) {
+        int effectiveCount = count;
+        if (isSpecialByte(count)) {
+            effectiveCount = 0;
+        } else if (count < 1 || count > 253) {
             throw new ParseAbort("FIELD_OUT_OF_RANGE", "stackCount", String.format("%02x", count),
                     "燃料电池电堆个数异常/无效或超出 1~253");
         }
-        for (int i = 1; i <= count; i++) {
+        for (int i = 1; i <= effectiveCount; i++) {
             String p = "stack" + i + ".";
             f.addByteNumber(p + "sequence", c.u8(), 1, 253, 1, 0, null);
             f.addWordNumber(p + "voltage", c.u16(), 0, 20000, 0.1, 0, "V");
@@ -901,13 +937,15 @@ public class Gb32960Parser {
             f.addByteNumber(p + "airInletTemperature", c.u8(), 0, 250, 1, -40.0, "℃");
             int n = c.u16();
             f.addWordNumber(p + "coolingWaterOutletProbeTotal", n, 0, 65531, 1, 0, null);
-            FieldQuality nq = FieldCollector.qualityOfWord(n);
-            if (nq != FieldQuality.VALID || n > 65531) {
+            int effectiveN = n;
+            if (isSpecialWord(n)) {
+                effectiveN = 0;
+            } else if (n > 65531) {
                 throw new ParseAbort("FIELD_OUT_OF_RANGE", p + "coolingWaterOutletProbeTotal", String.valueOf(n),
                         "冷却水出水口温度探针总数异常/无效");
             }
             List<Integer> temps = new ArrayList<>();
-            for (int j = 0; j < n; j++) {
+            for (int j = 0; j < effectiveN; j++) {
                 temps.add(c.u8());
             }
             f.addByteArray(p + "coolingWaterOutletTemperatures", temps, 0, 250, 1, -40.0, "℃");
@@ -920,25 +958,29 @@ public class Gb32960Parser {
         f.addWordNumber("totalCurrent", c.u16(), 0, 60000, 0.1, -3000.0, "A");
         int m = c.u16();
         f.addWordNumber("cellTotal", m, 1, 65531, 1, 0, null);
-        FieldQuality mq = FieldCollector.qualityOfWord(m);
-        if (mq != FieldQuality.VALID || m < 1 || m > 65531) {
+        int effectiveM = m;
+        if (isSpecialWord(m)) {
+            effectiveM = 0;
+        } else if (m < 1 || m > 65531) {
             throw new ParseAbort("FIELD_OUT_OF_RANGE", "cellTotal", String.valueOf(m),
                     "超级电容单体总数异常/无效或超出 1~65531");
         }
         List<Long> cellVoltages = new ArrayList<>();
-        for (int i = 0; i < m; i++) {
+        for (int i = 0; i < effectiveM; i++) {
             cellVoltages.add((long) c.u16());
         }
         f.addWordArray("cellVoltages", cellVoltages, 0, 60000, 0.001, 0, "V");
         int n = c.u16();
         f.addWordNumber("temperatureProbeTotal", n, 1, 65531, 1, 0, null);
-        FieldQuality nq = FieldCollector.qualityOfWord(n);
-        if (nq != FieldQuality.VALID || n < 1 || n > 65531) {
+        int effectiveN = n;
+        if (isSpecialWord(n)) {
+            effectiveN = 0;
+        } else if (n < 1 || n > 65531) {
             throw new ParseAbort("FIELD_OUT_OF_RANGE", "temperatureProbeTotal", String.valueOf(n),
                     "超级电容温度探针总数异常/无效或超出 1~65531");
         }
         List<Integer> temps = new ArrayList<>();
-        for (int i = 0; i < n; i++) {
+        for (int i = 0; i < effectiveN; i++) {
             temps.add(c.u8());
         }
         f.addByteArray("probeTemperatures", temps, 0, 250, 1, -40.0, "℃");
@@ -962,12 +1004,14 @@ public class Gb32960Parser {
     private void parseEnergyStorageVoltage2016(Cursor c, FieldCollector f) {
         int count = c.u8();
         f.addByteNumber("subsystemCount", count, 1, 250, 1, 0, null);
-        FieldQuality q = FieldCollector.qualityOfByte(count);
-        if (q != FieldQuality.VALID || count < 1 || count > 250) {
+        int effectiveCount = count;
+        if (isSpecialByte(count)) {
+            effectiveCount = 0;
+        } else if (count < 1 || count > 250) {
             throw new ParseAbort("FIELD_OUT_OF_RANGE", "subsystemCount", String.format("%02x", count),
                     "2016 可充电储能子系统个数异常/无效或超出 1~250");
         }
-        for (int i = 1; i <= count; i++) {
+        for (int i = 1; i <= effectiveCount; i++) {
             String p = "subsystem" + i + ".";
             f.addByteNumber(p + "subsystemNo", c.u8(), 1, 250, 1, 0, null);
             f.addWordNumber(p + "packVoltage", c.u16(), 0, 10000, 0.1, 0, "V");
@@ -978,13 +1022,15 @@ public class Gb32960Parser {
             f.addWordNumber(p + "frameStartCellSeq", startSeq, 1, 65531, 1, 0, null);
             int m = c.u8();
             f.addByteNumber(p + "frameCellTotal", m, 1, 200, 1, 0, null);
-            FieldQuality mq = FieldCollector.qualityOfByte(m);
-            if (mq != FieldQuality.VALID || m < 1 || m > 200) {
+            int effectiveM = m;
+            if (isSpecialByte(m)) {
+                effectiveM = 0;
+            } else if (m < 1 || m > 200) {
                 throw new ParseAbort("FIELD_OUT_OF_RANGE", p + "frameCellTotal", String.format("%02x", m),
                         "2016 本帧单体电池总数异常/无效或超出 1~200");
             }
             List<Long> voltages = new ArrayList<>();
-            for (int j = 0; j < m; j++) {
+            for (int j = 0; j < effectiveM; j++) {
                 voltages.add((long) c.u16());
             }
             f.addWordArray(p + "cellVoltages", voltages, 0, 60000, 0.001, 0, "V");
@@ -994,23 +1040,27 @@ public class Gb32960Parser {
     private void parseEnergyStorageTemperature2016(Cursor c, FieldCollector f) {
         int count = c.u8();
         f.addByteNumber("subsystemCount", count, 1, 250, 1, 0, null);
-        FieldQuality q = FieldCollector.qualityOfByte(count);
-        if (q != FieldQuality.VALID || count < 1 || count > 250) {
+        int effectiveCount = count;
+        if (isSpecialByte(count)) {
+            effectiveCount = 0;
+        } else if (count < 1 || count > 250) {
             throw new ParseAbort("FIELD_OUT_OF_RANGE", "subsystemCount", String.format("%02x", count),
                     "2016 可充电储能子系统个数异常/无效或超出 1~250");
         }
-        for (int i = 1; i <= count; i++) {
+        for (int i = 1; i <= effectiveCount; i++) {
             String p = "subsystem" + i + ".";
             f.addByteNumber(p + "subsystemNo", c.u8(), 1, 250, 1, 0, null);
             int n = c.u16();
             f.addWordNumber(p + "temperatureProbeTotal", n, 1, 65531, 1, 0, null);
-            FieldQuality nq = FieldCollector.qualityOfWord(n);
-            if (nq != FieldQuality.VALID || n < 1 || n > 65531) {
+            int effectiveN = n;
+            if (isSpecialWord(n)) {
+                effectiveN = 0;
+            } else if (n < 1 || n > 65531) {
                 throw new ParseAbort("FIELD_OUT_OF_RANGE", p + "temperatureProbeTotal", String.valueOf(n),
                         "2016 温度探针个数异常/无效或超出 1~65531");
             }
             List<Integer> temps = new ArrayList<>();
-            for (int j = 0; j < n; j++) {
+            for (int j = 0; j < effectiveN; j++) {
                 temps.add(c.u8());
             }
             f.addByteArray(p + "probeTemperatures", temps, 0, 250, 1, -40.0, "℃");
@@ -1020,17 +1070,19 @@ public class Gb32960Parser {
     private void parseCustom(Cursor c, FieldCollector f) {
         int len = c.u16();
         f.addWordNumber("customDataLength", len, 1, 65531, 1, 0, "bytes");
-        FieldQuality q = FieldCollector.qualityOfWord(len);
-        if (q != FieldQuality.VALID || len < 1 || len > 65531) {
+        int effectiveLen = len;
+        if (isSpecialWord(len)) {
+            effectiveLen = 0;
+        } else if (len < 1 || len > 65531) {
             throw new ParseAbort("FIELD_OUT_OF_RANGE", "customDataLength", String.valueOf(len),
                     "自定义数据长度异常/无效或超出 1~65531");
         }
-        if (len > c.remaining()) {
+        if (effectiveLen > c.remaining()) {
             throw new ParseAbort("TRUNCATED_DATA_UNIT", "customData", String.valueOf(len),
                     "自定义数据长度超出剩余字节");
         }
-        byte[] data = c.bytes(len);
-        f.addHexBytes("customData", len, data);
+        byte[] data = c.bytes(effectiveLen);
+        f.addHexBytes("customData", effectiveLen, data);
     }
 
     private void parseLogout(Cursor c, GbPacket packet, FieldCollector f, String prefix) {
@@ -1065,13 +1117,15 @@ public class Gb32960Parser {
         f.addString("chipId", chipId);
         int pubKeyLen = c.u16();
         f.addWordNumber("publicKeyLength", pubKeyLen, 0, 65531, 1, 0, "bytes");
-        FieldQuality q = FieldCollector.qualityOfWord(pubKeyLen);
-        if (q != FieldQuality.VALID || pubKeyLen > 65531 || pubKeyLen > c.remaining()) {
+        int effectivePubKeyLen = pubKeyLen;
+        if (isSpecialWord(pubKeyLen)) {
+            effectivePubKeyLen = 0;
+        } else if (pubKeyLen > 65531 || pubKeyLen > c.remaining()) {
             throw new ParseAbort("TRUNCATED_DATA_UNIT", "publicKey", String.valueOf(pubKeyLen),
                     "公钥长度异常或超出剩余字节");
         }
-        byte[] pubKey = c.bytes(pubKeyLen);
-        f.addHexBytes("publicKey", pubKeyLen, pubKey);
+        byte[] pubKey = c.bytes(effectivePubKeyLen);
+        f.addHexBytes("publicKey", effectivePubKeyLen, pubKey);
         f.addString("activationVin", c.asciiTrim(17));
         packet.setSignature(parseSignature(c, packet));
         if (c.remaining() > 0) {
@@ -1093,11 +1147,13 @@ public class Gb32960Parser {
         f.addByteEnum("keyType", c.u8(), KEY_TYPE);
         int keyLen = c.u16();
         f.addWordNumber("keyLength", keyLen, 0, 65531, 1, 0, "bytes");
-        FieldQuality q = FieldCollector.qualityOfWord(keyLen);
-        if (q != FieldQuality.VALID || keyLen > c.remaining()) {
+        int effectiveKeyLen = keyLen;
+        if (isSpecialWord(keyLen)) {
+            effectiveKeyLen = 0;
+        } else if (keyLen > c.remaining()) {
             throw new ParseAbort("TRUNCATED_DATA_UNIT", "key", String.valueOf(keyLen), "密钥长度异常或超出剩余字节");
         }
-        byte[] key = c.bytes(keyLen);
+        byte[] key = c.bytes(effectiveKeyLen);
         f.addRaw("keyMaterial", "******", HexUtils.toHex(key), "******", "bytes", FieldQuality.VALID);
         Instant enable = readTime6(c, packet, f, "keyEnableTime");
         Instant expire = readTime6(c, packet, f, "keyExpireTime");
@@ -1120,13 +1176,15 @@ public class Gb32960Parser {
         packet.setSamplingTime(time);
         int count = c.u8();
         f.addByteNumber("parameterCount", count, 0, 252, 1, 0, null);
-        FieldQuality q = FieldCollector.qualityOfByte(count);
-        if (q != FieldQuality.VALID || count > 252) {
+        int effectiveCount = count;
+        if (isSpecialByte(count)) {
+            effectiveCount = 0;
+        } else if (count > 252) {
             throw new ParseAbort("FIELD_OUT_OF_RANGE", "parameterCount", String.format("%02x", count),
                     "参数总数异常/无效或超出 0~252");
         }
         List<Integer> ids = new ArrayList<>();
-        for (int i = 0; i < count; i++) {
+        for (int i = 0; i < effectiveCount; i++) {
             ids.add(c.u8());
         }
         f.addRaw("parameterIds", ids, null, ids, null, FieldQuality.VALID);
@@ -1141,12 +1199,14 @@ public class Gb32960Parser {
         packet.setSamplingTime(time);
         int count = c.u8();
         f.addByteNumber("parameterCount", count, 0, 252, 1, 0, null);
-        FieldQuality q = FieldCollector.qualityOfByte(count);
-        if (q != FieldQuality.VALID || count > 252) {
+        int effectiveCount = count;
+        if (isSpecialByte(count)) {
+            effectiveCount = 0;
+        } else if (count > 252) {
             throw new ParseAbort("FIELD_OUT_OF_RANGE", "parameterCount", String.format("%02x", count),
                     "参数总数异常/无效或超出 0~252");
         }
-        for (int i = 0; i < count; i++) {
+        for (int i = 0; i < effectiveCount; i++) {
             int id = c.u8();
             f.addRaw("parameter" + i + ".id", id, String.format("%02x", id), id, null, FieldQuality.VALID);
             parseParameterValue(c, version, id, f, "parameter" + i + ".");
@@ -1167,7 +1227,8 @@ public class Gb32960Parser {
                 case 0x04:
                     int m = c.u8();
                     f.addByteNumber(p + "domainLength", m, 0, 255, 1, 0, null);
-                    f.addString(p + "domain", m > 0 ? c.asciiTrim(m) : "");
+                    int effectiveM = isSpecialByte(m) ? 0 : m;
+                    f.addString(p + "domain", effectiveM > 0 ? c.asciiTrim(effectiveM) : "");
                     return;
                 case 0x05:
                     int ml = 0;
@@ -1199,7 +1260,8 @@ public class Gb32960Parser {
             case 0x04:
                 int m = c.u8();
                 f.addByteNumber(p + "domainLength", m, 0, 255, 1, 0, null);
-                f.addString(p + "domain", m > 0 ? c.asciiTrim(m) : "");
+                int effectiveM = isSpecialByte(m) ? 0 : m;
+                f.addString(p + "domain", effectiveM > 0 ? c.asciiTrim(effectiveM) : "");
                 return;
             case 0x05:
                 f.addString(p + "domain", c.remaining() > 0 ? c.asciiTrim(c.remaining()) : "");
@@ -1241,6 +1303,16 @@ public class Gb32960Parser {
             f.addHexBytes("commandParameters", c.remaining(), c.remainingBytes());
             c.pos = c.end;
         }
+    }
+
+    /** 单字节计数字段是否为协议特殊值（0xFE 异常 / 0xFF 无效）：按 0 条跳过列表且不视为帧结构错误。 */
+    private static boolean isSpecialByte(int raw) {
+        return FieldCollector.qualityOfByte(raw) != FieldQuality.VALID;
+    }
+
+    /** 双字节计数字段是否为协议特殊值（0xFFFE 异常 / 0xFFFF 无效）：按 0 条跳过列表且不视为帧结构错误。 */
+    private static boolean isSpecialWord(int raw) {
+        return FieldCollector.qualityOfWord(raw) != FieldQuality.VALID;
     }
 
     private Instant readTime6(Cursor c, GbPacket packet, FieldCollector f, String key) {
