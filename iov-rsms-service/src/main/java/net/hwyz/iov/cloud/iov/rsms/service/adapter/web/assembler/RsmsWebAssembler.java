@@ -10,17 +10,24 @@ import net.hwyz.iov.cloud.iov.rsms.service.application.service.VehicleSessionSer
 import net.hwyz.iov.cloud.iov.rsms.service.common.util.JsonUtils;
 import net.hwyz.iov.cloud.iov.rsms.service.domain.model.*;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 
 /**
  * Web 响应装配（字段名与共享契约 §3 保持一致；敏感凭据/密码/密钥只写不读，仅输出配置/脱敏标记）。
  */
 public final class RsmsWebAssembler {
+
+    private static final Comparator<TargetDelivery> DELIVERY_ORDER = Comparator
+            .comparing(TargetDelivery::getCreateTime, Comparator.nullsLast(Comparator.naturalOrder()))
+            .thenComparing(TargetDelivery::getId, Comparator.nullsLast(Comparator.naturalOrder()));
 
     private RsmsWebAssembler() {
     }
@@ -421,7 +428,214 @@ public final class RsmsWebAssembler {
         m.put("rawPayloadHex", msg.getRawHex());
         m.put("createTime", msg.getCreateTime());
         m.put("updateTime", msg.getUpdateTime());
+        List<TargetDelivery> rawDeliveries = new ArrayList<>();
+        if (msg.getDeliveries() != null) {
+            for (TargetDelivery delivery : msg.getDeliveries()) {
+                if (delivery != null) {
+                    rawDeliveries.add(delivery);
+                }
+            }
+        }
+        rawDeliveries.sort(DELIVERY_ORDER);
+        List<Map<String, Object>> deliveries = new ArrayList<>(rawDeliveries.size());
+        for (TargetDelivery delivery : rawDeliveries) {
+            deliveries.add(deliverySummaryView(delivery));
+        }
+        List<Map<String, Object>> targets = targetSummaryViews(rawDeliveries);
+        String deliveryStatus = aggregateDeliveryStatus(rawDeliveries);
+        m.put("targets", targets);
+        m.put("deliveries", deliveries);
+        m.put("deliveryStatus", deliveryStatus);
+        if (targets.isEmpty()) {
+            m.put("targetId", null);
+            m.put("clientPlatformId", null);
+            m.put("clientPlatformCode", null);
+            m.put("uniqueCode", null);
+            m.put("serverPlatformCode", null);
+            m.put("serverPlatformName", null);
+        } else {
+            Map<String, Object> first = targets.get(0);
+            putSummaryCompat(m, "targetId", first.get("targetId"));
+            putSummaryCompat(m, "clientPlatformId", first.get("clientPlatformId"));
+            putSummaryCompat(m, "clientPlatformCode", first.get("clientPlatformCode"));
+            putSummaryCompat(m, "uniqueCode", first.get("uniqueCode"));
+            putSummaryCompat(m, "serverPlatformCode", first.get("serverPlatformCode"));
+            putSummaryCompat(m, "serverPlatformName", first.get("serverPlatformName"));
+        }
         return m;
+    }
+
+    private static void putSummaryCompat(Map<String, Object> summary, String key, Object value) {
+        if (!summary.containsKey(key)) {
+            summary.put(key, value);
+            return;
+        }
+        Object existing = summary.get(key);
+        if (existing == null || (existing instanceof String text && text.isBlank())) {
+            summary.put(key, value);
+        }
+    }
+
+    private static List<Map<String, Object>> targetSummaryViews(List<TargetDelivery> sortedDeliveries) {
+        if (sortedDeliveries.isEmpty()) {
+            return new ArrayList<>();
+        }
+        Map<String, List<TargetDelivery>> grouped = new LinkedHashMap<>();
+        for (TargetDelivery delivery : sortedDeliveries) {
+            Long clientPlatformId = delivery.getClientPlatformId();
+            String key = clientPlatformId != null
+                    ? "client:" + clientPlatformId
+                    : String.valueOf(delivery.getTargetId());
+            grouped.computeIfAbsent(key, ignored -> new ArrayList<>()).add(delivery);
+        }
+        List<Map<String, Object>> targets = new ArrayList<>(grouped.size());
+        for (List<TargetDelivery> group : grouped.values()) {
+            TargetDelivery latest = group.get(group.size() - 1);
+            Long clientPlatformId = null;
+            for (TargetDelivery delivery : group) {
+                Long candidate = resolveClientPlatformId(delivery);
+                if (candidate != null) {
+                    clientPlatformId = candidate;
+                }
+            }
+            String errorMessage = null;
+            for (TargetDelivery delivery : group) {
+                if (delivery.getErrorMessage() != null && !delivery.getErrorMessage().isBlank()) {
+                    errorMessage = delivery.getErrorMessage();
+                }
+            }
+            Map<String, Object> target = new LinkedHashMap<>();
+            target.put("targetId", idText(lastNonBlank(group, TargetDelivery::getTargetId)));
+            target.put("clientPlatformId", id(clientPlatformId));
+            target.put("clientPlatformCode", lastNonBlank(group, TargetDelivery::getClientPlatformCode));
+            target.put("uniqueCode", lastNonBlank(group, TargetDelivery::getUniqueCode));
+            target.put("serverPlatformCode", lastNonBlank(group, TargetDelivery::getServerPlatformCode));
+            target.put("serverPlatformName", lastNonBlank(group, TargetDelivery::getServerPlatformName));
+            target.put("targetName", lastNonBlank(group, TargetDelivery::getTargetName));
+            target.put("deliveryStatus", latest.getStatus());
+            target.put("status", latest.getStatus());
+            target.put("acked", latest.getAcked());
+            target.put("ackCode", latest.getAckCode());
+            target.put("deliveryCount", group.size());
+            target.put("lastSentTime", maxLastSentTime(group));
+            target.put("lastAckTime", maxAckTime(group));
+            target.put("errorMessage", errorMessage);
+            targets.add(target);
+        }
+        return targets;
+    }
+
+    private static String lastNonBlank(List<TargetDelivery> group, Function<TargetDelivery, String> getter) {
+        String value = null;
+        for (TargetDelivery delivery : group) {
+            String candidate = getter.apply(delivery);
+            if (candidate != null && !candidate.isBlank()) {
+                value = candidate;
+            }
+        }
+        return value;
+    }
+
+    private static Instant maxLastSentTime(List<TargetDelivery> group) {
+        Instant max = null;
+        for (TargetDelivery delivery : group) {
+            max = maxInstant(max, delivery.getSentTime());
+            max = maxInstant(max, delivery.getLastAttemptTime());
+            max = maxInstant(max, delivery.getAckTime());
+        }
+        return max;
+    }
+
+    private static Instant maxAckTime(List<TargetDelivery> group) {
+        Instant max = null;
+        for (TargetDelivery delivery : group) {
+            max = maxInstant(max, delivery.getAckTime());
+        }
+        return max;
+    }
+
+    private static Instant maxInstant(Instant left, Instant right) {
+        if (left == null) {
+            return right;
+        }
+        if (right == null) {
+            return left;
+        }
+        return left.isAfter(right) ? left : right;
+    }
+
+    private static String aggregateDeliveryStatus(List<TargetDelivery> deliveries) {
+        if (deliveries.isEmpty()) {
+            return null;
+        }
+        boolean allAcked = true;
+        for (TargetDelivery delivery : deliveries) {
+            if (!statusIs(delivery, "ACKED")) {
+                allAcked = false;
+                break;
+            }
+        }
+        if (allAcked) {
+            return "ACKED";
+        }
+        for (String candidate : new String[]{"FAILED", "REJECTED", "SENT", "SENDING", "PENDING"}) {
+            for (TargetDelivery delivery : deliveries) {
+                if (statusIs(delivery, candidate)) {
+                    return candidate;
+                }
+            }
+        }
+        return "UNKNOWN";
+    }
+
+    private static boolean statusIs(TargetDelivery delivery, String status) {
+        return delivery.getStatus() != null && status.equalsIgnoreCase(delivery.getStatus());
+    }
+
+    public static Map<String, Object> deliverySummaryView(TargetDelivery d) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("deliveryId", idText(d.getDeliveryId()));
+        m.put("messageId", idText(d.getMessageId()));
+        m.put("resendTaskId", idText(d.getResendTaskId()));
+        m.put("targetId", idText(d.getTargetId()));
+        m.put("targetName", d.getTargetName());
+        m.put("clientPlatformId", id(resolveClientPlatformId(d)));
+        m.put("clientPlatformCode", d.getClientPlatformCode());
+        m.put("uniqueCode", d.getUniqueCode());
+        m.put("serverPlatformCode", d.getServerPlatformCode());
+        m.put("serverPlatformName", d.getServerPlatformName());
+        m.put("deliveryKind", d.getDeliveryKind());
+        m.put("status", d.getStatus());
+        m.put("errorCode", d.getErrorCode());
+        m.put("errorMessage", d.getErrorMessage());
+        m.put("retryCount", d.getRetryCount());
+        m.put("maxRetry", d.getMaxRetry());
+        m.put("acked", d.getAcked());
+        m.put("ackCode", d.getAckCode());
+        m.put("sentTime", d.getSentTime());
+        m.put("ackTime", d.getAckTime());
+        m.put("lastAttemptTime", d.getLastAttemptTime());
+        m.put("createTime", d.getCreateTime());
+        m.put("updateTime", d.getUpdateTime());
+        return m;
+    }
+
+    private static Long resolveClientPlatformId(TargetDelivery delivery) {
+        if (delivery == null) {
+            return null;
+        }
+        if (delivery.getClientPlatformId() != null) {
+            return delivery.getClientPlatformId();
+        }
+        String targetId = delivery.getTargetId();
+        if (targetId == null || targetId.isBlank()) {
+            return null;
+        }
+        try {
+            return Long.parseLong(targetId.trim());
+        } catch (RuntimeException ignored) {
+            return null;
+        }
     }
 
     public static Map<String, Object> messageDetailView(MessageDetail detail) {
@@ -481,15 +695,7 @@ public final class RsmsWebAssembler {
         m.put("resendTaskId", idText(d.getResendTaskId()));
         m.put("targetId", idText(d.getTargetId()));
         m.put("targetName", d.getTargetName());
-        Long clientPlatformId = d.getClientPlatformId();
-        if (clientPlatformId == null) {
-            try {
-                clientPlatformId = Long.parseLong(d.getTargetId());
-            } catch (RuntimeException ignored) {
-                // legacy non-numeric
-            }
-        }
-        m.put("clientPlatformId", id(clientPlatformId));
+        m.put("clientPlatformId", id(resolveClientPlatformId(d)));
         m.put("clientPlatformCode", d.getClientPlatformCode());
         m.put("uniqueCode", d.getUniqueCode());
         m.put("serverPlatformCode", d.getServerPlatformCode());

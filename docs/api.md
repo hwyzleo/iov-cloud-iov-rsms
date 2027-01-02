@@ -96,6 +96,11 @@
 
 ## 4. 消息/补报/报警/报告/运维
 - `/messages`、`/resend-tasks`、`/alarms` 既有路径保留；`deliveryRecords/jumps` 增加 `clientPlatformId/clientPlatformCode/uniqueCode/serverPlatformCode/serverPlatformName`，`targetId` 保持 string 兼容。
+- `/messages` 列表/导出/详情新增目标与投递摘要（列表与导出通过批量装配回填，避免逐条目标回查；详情复用同一装配逻辑）：
+  - `targets[]`：按目标去重（`clientPlatformId` 非空用 `client:<id>`，否则 `targetId`；同一目标多次补发/重试合并为 1 项），字段 `targetId,clientPlatformId,clientPlatformCode,uniqueCode,serverPlatformCode,serverPlatformName,targetName,deliveryStatus,status,acked,ackCode,deliveryCount,lastSentTime,lastAckTime,errorMessage`。状态/确认字段取该目标最新一条投递（按 `createTime`、`id` 升序最后一条），`errorMessage` 取最近非空错误，`lastSentTime = max(sentTime,lastAttemptTime,ackTime)`，`lastAckTime = max(ackTime)`，`deliveryCount` 为该目标投递条数；`targetId`/`clientPlatformId` 均为字符串（`targetId` 非 numeric 保持原字符串）。
+  - `deliveries[]`：精简投递摘要，包含 `deliveryId,messageId,resendTaskId,targetId,targetName,clientPlatformId,clientPlatformCode,uniqueCode,serverPlatformCode,serverPlatformName,deliveryKind,status,errorCode,errorMessage,retryCount,maxRetry,acked,ackCode,sentTime,ackTime,lastAttemptTime,createTime,updateTime`，不含原始报文大字段。
+  - `deliveryStatus`：整条消息投递聚合状态：无投递为 `null`；全部 `ACKED` → `ACKED`；否则按 `FAILED` > `REJECTED` > `SENT` > `SENDING` > `PENDING` 优先级取首个命中；均未命中 → `UNKNOWN`。
+  - 无投递（例如 `INVALID` 未转发）时 `targets=[]`、`deliveries=[]`、`deliveryStatus=null`，顶层不出现伪造目标。`targets` 非空时，首个目标的目标标识/平台字段与 `deliveryStatus` 同步写入消息顶层（不覆盖已有非空字段）以兼容旧前端/导出；`messageDetailView` 的 `deliveryRecords/jumps` 保持原样并新增同一组摘要字段。
 - `/resend-tasks`：`targetIds` 为客户端平台实例 numeric id 字符串；`successCount` 仅统计协议有效确认 `ACKED`；无确认只记 `SENT/UNKNOWN`。
 - `/alarms/{id}`：报警前数据 `beforeData/beforeDataJson` 来自历史时间窗 `occurredTime-30s ~ occurredTime` 的 `rsms_message`（非最近一条 derivedJson）。
 - `/reports` 详情/新增/修改支持 `items` 数组：`itemCategory,itemType,itemCode,totalDataCount,errorDataCount,totalVehicleCount,errorVehicleCount,description`，写入 `rsms_inspection_report_item`；列表返回 `itemCount`，详情返回 `items`。

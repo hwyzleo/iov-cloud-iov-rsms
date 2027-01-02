@@ -6,6 +6,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.time.Instant;
+import java.util.List;
 
 /**
  * 领域模型 GbMessage.
@@ -47,4 +48,6 @@ public class GbMessage {
     private String sampleKey;
     private Instant createTime;
     private Instant updateTime;
+    /** 非持久化投递信息：仅用于列表/导出/详情装配，不映射数据库。 */
+    private List<TargetDelivery> deliveries;
 }

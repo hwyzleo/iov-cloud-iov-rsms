@@ -265,6 +265,8 @@ public final class InMemoryRsmsRepositories {
     public static class Message implements MessageRepository {
         public final Map<String, GbMessage> messages = new LinkedHashMap<>();
         public final List<MessageAnomaly> anomalies = new ArrayList<>();
+        /** 可选投递仓储引用：用于 targetId/deliveryStatus 子查询过滤（对应真实仓储 EXISTS 子查询）。 */
+        public Delivery deliveryStore;
         private final AtomicLong seq = new AtomicLong(1);
 
         @Override
@@ -321,6 +323,16 @@ public final class InMemoryRsmsRepositories {
             if (q.getSamplingTimeEnd() != null && (m.getSamplingTime() == null || m.getSamplingTime().isAfter(q.getSamplingTimeEnd()))) return false;
             if (q.getErrorCode() != null && !q.getErrorCode().equals(m.getErrorCode())) return false;
             if (q.getKeyword() != null && !q.getKeyword().isBlank()) return has(m.getVin(), q.getKeyword()) || has(m.getMessageId(), q.getKeyword());
+            boolean filterTarget = q.getTargetId() != null && !q.getTargetId().isBlank();
+            boolean filterStatus = q.getDeliveryStatus() != null && !q.getDeliveryStatus().isBlank();
+            if (filterTarget || filterStatus) {
+                if (deliveryStore == null) return false;
+                boolean matched = deliveryStore.deliveries.stream()
+                        .filter(d -> Objects.equals(d.getMessageId(), m.getMessageId()))
+                        .anyMatch(d -> (!filterTarget || q.getTargetId().trim().equals(d.getTargetId()))
+                                && (!filterStatus || q.getDeliveryStatus().trim().equalsIgnoreCase(d.getStatus())));
+                if (!matched) return false;
+            }
             return true;
         }
 
