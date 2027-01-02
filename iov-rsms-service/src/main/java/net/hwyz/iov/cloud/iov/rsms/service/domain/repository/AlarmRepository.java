@@ -12,6 +12,8 @@ import java.util.Optional;
 public interface AlarmRepository {
     Optional<AlarmEvent> findByAlarmId(String alarmId);
 
+    Optional<AlarmEvent> findById(Long id);
+
     Optional<AlarmEvent> findOpenByVinAndTypeAndLevel(String vin, String alarmType, int level);
 
     List<AlarmEvent> listOpenByVin(String vin);

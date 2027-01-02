@@ -513,6 +513,12 @@ public final class InMemoryRsmsRepositories {
         }
 
         @Override
+        public Optional<AlarmEvent> findById(Long id) {
+            if (id == null) return Optional.empty();
+            return alarms.stream().filter(a -> id.equals(a.getId())).findFirst();
+        }
+
+        @Override
         public Optional<AlarmEvent> findOpenByVinAndTypeAndLevel(String vin, String alarmType, int level) {
             return alarms.stream().filter(a -> vin.equals(a.getVin()) && alarmType.equals(a.getAlarmType())
                     && Objects.equals(a.getLevel(), level) && "OPEN".equals(a.getStatus())).findFirst();

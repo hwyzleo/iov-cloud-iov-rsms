@@ -780,6 +780,32 @@ public final class RsmsWebAssembler {
 
     public static Map<String, Object> alarmSummaryView(AlarmEvent a) {
         Map<String, Object> m = new LinkedHashMap<>();
+        List<TargetDelivery> rawDeliveries = new ArrayList<>();
+        if (a.getDeliveries() != null) {
+            for (TargetDelivery delivery : a.getDeliveries()) {
+                if (delivery != null) {
+                    rawDeliveries.add(delivery);
+                }
+            }
+        }
+        rawDeliveries.sort(DELIVERY_ORDER);
+        List<Map<String, Object>> targets = targetSummaryViews(rawDeliveries);
+        String deliveryStatus = hasText(a.getDeliveryStatus()) ? a.getDeliveryStatus() : null;
+        if (deliveryStatus == null && !rawDeliveries.isEmpty()) {
+            deliveryStatus = aggregateDeliveryStatus(rawDeliveries);
+        }
+        String ackStatus = hasText(a.getAckStatus()) ? a.getAckStatus() : null;
+        if (ackStatus == null) {
+            boolean anyAcked = false;
+            for (TargetDelivery delivery : rawDeliveries) {
+                if (Boolean.TRUE.equals(delivery.getAcked())) {
+                    anyAcked = true;
+                    break;
+                }
+            }
+            ackStatus = anyAcked ? "ACKED" : deliveryStatus;
+        }
+        Instant ackTime = a.getAckTime() != null ? a.getAckTime() : maxAckTime(rawDeliveries);
         m.put("id", id(a.getId()));
         m.put("alarmId", idText(a.getAlarmId()));
         m.put("vin", a.getVin());
@@ -792,17 +818,22 @@ public final class RsmsWebAssembler {
         m.put("occurredTime", a.getOccurredTime());
         m.put("clearedTime", a.getClearedTime());
         m.put("lastSeenTime", a.getLastSeenTime());
-        m.put("deliveryStatus", a.getDeliveryStatus());
-        m.put("ackStatus", a.getAckStatus());
-        m.put("ackTime", a.getAckTime());
+        m.put("deliveryStatus", deliveryStatus);
+        m.put("ackStatus", ackStatus);
+        m.put("ackTime", ackTime);
         m.put("handled", a.getHandled());
         m.put("handledTime", a.getHandledTime());
+        m.put("targets", targets);
         m.put("messageId", idText(a.getMessageId()));
         m.put("relatedMessageIds", idListValue(JsonUtils.parseObject(a.getRelatedMessageIds())));
         m.put("traceId", a.getTraceId());
         m.put("createTime", a.getCreateTime());
         m.put("updateTime", a.getUpdateTime());
         return m;
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
     }
 
     public static Map<String, Object> alarmDetailView(AlarmDetail detail) {

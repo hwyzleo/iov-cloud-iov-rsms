@@ -42,6 +42,14 @@ public class AlarmRepositoryImpl implements AlarmRepository {
     }
 
     @Override
+    public Optional<AlarmEvent> findById(Long id) {
+        if (id == null) {
+            return Optional.empty();
+        }
+        return Optional.ofNullable(alarmMapper.selectById(id)).map(this::toDomain);
+    }
+
+    @Override
     public Optional<AlarmEvent> findOpenByVinAndTypeAndLevel(String vin, String alarmType, int level) {
         return Optional.ofNullable(alarmMapper.selectOne(new QueryWrapper<AlarmEventPo>()
                         .eq("vin", vin).eq("alarm_type", alarmType).eq("level", level)
