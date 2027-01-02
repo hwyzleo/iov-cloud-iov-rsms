@@ -24,6 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * 国标检测报告管理（INTERNAL/PLATFORM_JOINT/THIRD_PARTY）。
@@ -45,9 +46,23 @@ public class ReportAppService {
         return page;
     }
 
+    public InspectionReport requireReport(String key) {
+        String lookup = key == null ? "" : key.trim();
+        Optional<InspectionReport> found = StringUtils.hasText(lookup)
+                ? reportRepository.findById(lookup) : Optional.empty();
+        if (found.isEmpty() && lookup.matches("\\d+")) {
+            try {
+                found = reportRepository.findById(Long.parseLong(lookup));
+            } catch (NumberFormatException ignored) {
+                // 超出 Long 范围按不存在处理
+            }
+        }
+        return found.orElseThrow(() -> new RsmsException(RsmsErrorCode.NOT_FOUND,
+                "检测报告不存在: " + key));
+    }
+
     public InspectionReport detail(String id) {
-        InspectionReport report = reportRepository.findById(id)
-                .orElseThrow(() -> new RsmsException(RsmsErrorCode.NOT_FOUND, "检测报告不存在: " + id));
+        InspectionReport report = requireReport(id);
         List<InspectionReportItem> items = reportItemRepository.listByReportId(report.getReportId());
         report.setItems(items);
         report.setItemCount(items.size());
@@ -85,7 +100,8 @@ public class ReportAppService {
 
     public InspectionReport update(String id, ReportCommand command, String operator) {
         validate(command);
-        InspectionReport existing = detail(id);
+        InspectionReport existing = requireReport(id);
+        String reportId = existing.getReportId();
         InspectionReport before = new InspectionReport();
         BeanUtils.copyProperties(existing, before);
         existing.setStandardVersion(command.getStandardVersion().trim());
@@ -102,22 +118,23 @@ public class ReportAppService {
         existing.setUpdateBy(operator);
         reportRepository.update(existing);
         if (command.getItems() != null) {
-            reportItemRepository.deleteByReportId(id);
-            saveItems(id, command.getItems(), operator);
+            reportItemRepository.deleteByReportId(reportId);
+            saveItems(reportId, command.getItems(), operator);
         }
-        existing.setItems(reportItemRepository.listByReportId(id));
+        existing.setItems(reportItemRepository.listByReportId(reportId));
         existing.setItemCount(existing.getItems().size());
-        auditService.success(operator, "REPORT_UPDATE", "REPORT", id, before, existing);
+        auditService.success(operator, "REPORT_UPDATE", "REPORT", reportId, before, existing);
         return existing;
     }
 
     public void delete(String id, String operator) {
-        InspectionReport existing = detail(id);
-        int updated = reportRepository.softDelete(id, Instant.now(), operator);
+        InspectionReport existing = requireReport(id);
+        String reportId = existing.getReportId();
+        int updated = reportRepository.softDelete(reportId, Instant.now(), operator);
         if (updated == 0) {
-            throw new RsmsException(RsmsErrorCode.NOT_FOUND, "检测报告不存在或已删除: " + id);
+            throw new RsmsException(RsmsErrorCode.NOT_FOUND, "检测报告不存在或已删除: " + reportId);
         }
-        auditService.success(operator, "REPORT_DELETE", "REPORT", id, existing, null);
+        auditService.success(operator, "REPORT_DELETE", "REPORT", reportId, existing, null);
     }
 
     public List<InspectionReport> export(ReportQuery query, String operator) {

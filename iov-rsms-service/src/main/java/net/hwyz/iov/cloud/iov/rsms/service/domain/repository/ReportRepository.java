@@ -16,6 +16,8 @@ public interface ReportRepository {
 
     Optional<InspectionReport> findById(String reportId);
 
+    Optional<InspectionReport> findById(Long id);
+
     PageSlice<InspectionReport> page(ReportQuery query);
 
     List<InspectionReport> list(ReportQuery query);

@@ -108,6 +108,7 @@
   - `/alarms/{id}` 详情额外返回：`beforeData/afterData/beforeDataJson/afterDataJson`（前数据来自历史时间窗 `occurredTime-30s ~ occurredTime` 的 `rsms_message`，非最近一条 derivedJson）、`relatedMessages`、`handlingRecords/handlings`、`monitoringWindows`、`deliveries`（完整投递字段，含 `acked/ackCode/errorCode/errorMessage/sentTime/ackTime` 等，与 `targets` 基于同一批投递装配）。
   - `/alarms/{id}` 与 `/alarms/{id}/action/handle` 的路径参数 `id` 支持业务 `alarmId`（如 `ALM...`）或数据库数字 `id`（如 `8`）；响应与处理记录/审计统一使用业务 `alarmId`。`handle` 响应为更新后的详情视图，`handled/handledTime` 更新但原始报警事实与监管回执字段保持不变。
 - `/reports` 详情/新增/修改支持 `items` 数组：`itemCategory,itemType,itemCode,totalDataCount,errorDataCount,totalVehicleCount,errorVehicleCount,description`，写入 `rsms_inspection_report_item`；列表返回 `itemCount`，详情返回 `items`。
+- `/reports/{id}`（`GET`/`PUT`/`DELETE`）路径参数支持业务 `reportId`（如 `RPT...`）或数据库数字 `id`（如 `4`）；响应、审计（`REPORT_UPDATE`/`REPORT_DELETE` 的 `objectId`）与 `items` 的子项 `reportId` 统一使用业务 `reportId`。列表/详情响应字段 `id` 仍为数据库数字 id 字符串、`reportId` 为业务编号；不存在的数字/非数字 key 返回 `610002`。`/reports/generate` 行为与返回 `reportId` 不变。
 - `/reports/generate`（IOV-RSMS CR-006，从已有数据生成报告）：
   - `POST /api/mpt/rsms/v1/reports/generate`，权限复用 `iov:rsms:report:add`（不新增权限/菜单/DDL）。
   - 入参 `ReportGenerateCommand`：`vin?`、`modelCode?`、`protocolVersion?`、`timeRange?{from,to}`、`includeSimulator?`（默认 `true`）、`standardVersion?`（默认 `GB/T 32960.4-2025`）。`from/to` 支持 ISO-8601 或毫秒时间戳，含端点；`timeRange` 缺失时默认 `end=now`、`start=end-7天`；非法时间或 `from>to` 返回 HTTP 400 `610001`。`vin/modelCode/protocolVersion` 先 trim；`vin` 比较忽略大小写且精确匹配（非 `like`），`scope.vin` 保存 trim 后原样值。

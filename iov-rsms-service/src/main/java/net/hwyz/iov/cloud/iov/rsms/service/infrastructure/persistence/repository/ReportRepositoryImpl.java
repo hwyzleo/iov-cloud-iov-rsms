@@ -57,6 +57,14 @@ public class ReportRepositoryImpl implements ReportRepository {
     }
 
     @Override
+    public Optional<InspectionReport> findById(Long id) {
+        if (id == null) return Optional.empty();
+        InspectionReportPo po = mapper.selectById(id);
+        if (po == null || Boolean.TRUE.equals(po.getDeleted())) return Optional.empty();
+        return Optional.of(PoConverter.copy(po, InspectionReport::new));
+    }
+
+    @Override
     public PageSlice<InspectionReport> page(ReportQuery query) {
         QueryWrapper<InspectionReportPo> wrapper = conditions(query);
         long total = mapper.selectCount(wrapper);

@@ -641,9 +641,13 @@ public final class InMemoryRsmsRepositories {
 
     public static class Report implements ReportRepository {
         public final List<InspectionReport> reports = new ArrayList<>();
+        private final AtomicLong seq = new AtomicLong(1);
 
         @Override
-        public void insert(InspectionReport report) { reports.add(report); }
+        public void insert(InspectionReport report) {
+            if (report.getId() == null) report.setId(seq.getAndIncrement());
+            reports.add(report);
+        }
 
         @Override
         public void update(InspectionReport report) {
@@ -664,6 +668,12 @@ public final class InMemoryRsmsRepositories {
         @Override
         public Optional<InspectionReport> findById(String reportId) {
             return reports.stream().filter(r -> !Boolean.TRUE.equals(r.getDeleted()) && reportId.equals(r.getReportId())).findFirst();
+        }
+
+        @Override
+        public Optional<InspectionReport> findById(Long id) {
+            return reports.stream().filter(r -> !Boolean.TRUE.equals(r.getDeleted())
+                    && Objects.equals(id, r.getId())).findFirst();
         }
 
         @Override
