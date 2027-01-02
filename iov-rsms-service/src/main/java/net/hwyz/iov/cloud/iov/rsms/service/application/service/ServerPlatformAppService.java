@@ -35,26 +35,34 @@ public class ServerPlatformAppService {
     private final ServerPlatformRepository repository;
     private final CredentialService credentialService;
     private final AuditService auditService;
+    private final ServerPlatformRuntimeResolver runtimeResolver;
 
     public PageSlice<ServerPlatform> list(ServerPlatformQuery query) {
         PageSlice<ServerPlatform> page = repository.page(query);
-        page.getRecords().forEach(this::enrich);
-        return page;
+        List<ServerPlatform> records = page.getRecords().stream().map(p -> {
+            ServerPlatform copy = copy(p);
+            enrich(copy);
+            return copy;
+        }).toList();
+        return new PageSlice<>(records, page.getTotal());
     }
 
     public List<ServerPlatform> options() {
-        List<ServerPlatform> options = repository.listOptions().stream()
-                .filter(p -> Boolean.TRUE.equals(p.getEnabled())).toList();
-        options.forEach(this::enrich);
-        return options;
+        return repository.listOptions().stream()
+                .filter(p -> Boolean.TRUE.equals(p.getEnabled()))
+                .map(p -> {
+                    ServerPlatform copy = copy(p);
+                    enrich(copy);
+                    return copy;
+                }).toList();
     }
 
     public ServerPlatform detail(Long id) {
         ServerPlatform platform = repository.findById(id)
                 .orElseThrow(() -> new RsmsException(RsmsErrorCode.NOT_FOUND, "服务端平台不存在: " + id));
-        enrich(platform);
-        platform.setDiagnostics(diagnostics(platform));
-        return platform;
+        ServerPlatform result = copy(platform);
+        enrich(result);
+        return result;
     }
 
     public ServerPlatform create(ServerPlatformCommand command, String operator) {
@@ -92,10 +100,11 @@ public class ServerPlatformAppService {
                 .build();
         handleCredential(platform, command, operator);
         repository.insert(platform);
-        enrich(platform);
-        auditService.success(operator, "SERVER_PLATFORM_CREATE", "SERVER_PLATFORM", String.valueOf(platform.getId()),
-                null, platform);
-        return platform;
+        ServerPlatform result = copy(platform);
+        enrich(result);
+        auditService.success(operator, "SERVER_PLATFORM_CREATE", "SERVER_PLATFORM", String.valueOf(result.getId()),
+                null, result);
+        return result;
     }
 
     public ServerPlatform update(Long id, ServerPlatformCommand command, String operator) {
@@ -225,17 +234,7 @@ public class ServerPlatformAppService {
         if (platform == null) return;
         platform.setTypeName(PlatformType.labelOf(platform.getType()));
         credentialService.enrich(platform);
-        if (platform.getDiagnostics() == null) {
-            platform.setDiagnostics(diagnostics(platform));
-        }
-    }
-
-    private String diagnostics(ServerPlatform p) {
-        StringBuilder sb = new StringBuilder();
-        sb.append("runState=").append(p.getRunState() == null ? "UNKNOWN" : p.getRunState());
-        sb.append(", connectionCount=").append(p.getConnectionCount() == null ? 0 : p.getConnectionCount());
-        if (p.getLastTestMessage() != null) sb.append(", lastTestMessage=").append(p.getLastTestMessage());
-        return sb.toString();
+        runtimeResolver.apply(platform);
     }
 
     private void validate(ServerPlatformCommand command) {

@@ -75,8 +75,9 @@ class VehicleReportOpsAuditTest {
         messageAppService = new MessageAppService(messageRepo, deliveryRepo, clientRepo, serverRepo,
                 resendRepo, auditService, opsProperties);
         alarmAppService = new AlarmAppService(alarmRepo, messageRepo, deliveryRepo, clientRepo, serverRepo, auditService, opsProperties);
+        ServerPlatformRuntimeResolver runtimeResolver = new ServerPlatformRuntimeResolver(clientRepo, stateRepo, loginHistoryRepo);
         opsAppService = new OpsAppService(serverRepo, clientRepo, stateRepo, vehicleRepo, deliveryRepo,
-                resendRepo, messageRepo, sessionService, opsProperties);
+                resendRepo, messageRepo, sessionService, opsProperties, runtimeResolver);
         server1 = ServerPlatform.builder().code("SRV1").name("国家平台").type(1).url("127.0.0.1").port(32960)
                 .protocol("2025").enabled(true).accessStatus("APPROVED")
                 .certExpireTime(Instant.now().plusSeconds(3600)).rowValid(true).rowVersion(1).build();

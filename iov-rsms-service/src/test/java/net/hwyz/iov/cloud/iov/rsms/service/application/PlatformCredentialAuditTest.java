@@ -60,7 +60,8 @@ class PlatformCredentialAuditTest {
         cipher = CredentialCipher.withKey(KEY);
         auditService = new AuditService(auditRepo);
         credentialService = new CredentialService(serverRepo, cipher, auditService);
-        serverAppService = new ServerPlatformAppService(serverRepo, credentialService, auditService);
+        ServerPlatformRuntimeResolver runtimeResolver = new ServerPlatformRuntimeResolver(clientRepo, stateRepo, loginHistoryRepo);
+        serverAppService = new ServerPlatformAppService(serverRepo, credentialService, auditService, runtimeResolver);
         ClientPlatformSessionService sessionService = new ClientPlatformSessionService(accountRepo,
                 loginHistoryRepo, stateRepo, cmdRepo, cipher, new PlatformTcpProperties());
         clientAppService = new ClientPlatformAppService(clientRepo, serverRepo, accountRepo, loginHistoryRepo,

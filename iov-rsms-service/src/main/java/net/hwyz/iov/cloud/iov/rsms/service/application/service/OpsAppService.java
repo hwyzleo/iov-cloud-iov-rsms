@@ -43,6 +43,7 @@ public class OpsAppService {
     private final MessageRepository messageRepository;
     private final VehicleSessionService vehicleSessionService;
     private final OpsProperties opsProperties;
+    private final ServerPlatformRuntimeResolver serverPlatformRuntimeResolver;
 
     public Map<String, Object> overview() {
         Instant now = Instant.now();
@@ -122,6 +123,7 @@ public class OpsAppService {
         overview.put("generatedAt", now);
         overview.put("platformConnectionStatus", conn);
         overview.put("serverPlatforms", servers.stream().map(s -> {
+            ServerPlatformRuntimeResolver.RuntimeSnapshot snapshot = serverPlatformRuntimeResolver.resolve(s, states);
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", s.getId() == null ? null : String.valueOf(s.getId()));
             m.put("code", s.getCode());
@@ -129,8 +131,10 @@ public class OpsAppService {
             m.put("type", s.getType());
             m.put("protocol", s.getProtocol());
             m.put("enabled", s.getEnabled());
-            m.put("runState", s.getRunState());
-            m.put("connectionCount", s.getConnectionCount());
+            m.put("runState", snapshot.runState());
+            m.put("connectionCount", snapshot.connectionCount());
+            m.put("lastConnectedTime", snapshot.lastConnectedTime());
+            m.put("diagnostics", snapshot.diagnostics());
             return m;
         }).toList());
         overview.put("vehicleSessions", vehicleSessionService.list());

@@ -35,8 +35,20 @@
 | POST | `/server-platforms/{id}/action/test` | `iov:rsms:serverPlatform:test` | TCP 连通性测试，回写 `lastTest*`，返回 `{success,message,testedAt}` |
 | GET | `/server-platforms/{id}/status` | `iov:rsms:serverPlatform:query` | `{id,code,name,runState,connectionCount,lastConnectedTime,lastTestTime,lastTestSuccess,lastTestMessage,diagnostics}` |
 
-`ServerPlatformView`：`id,code,name,type,typeName,url,port,protocol,readWriteSync,heartbeat,description,enabled,accessStatus,runState,connectionCount,lastTestTime,lastTestSuccess,lastTestMessage,lastConnectedTime,certExpireTime,credentialRef,credentialConfigured,credentialMasked,connectionParams,networkParams,securityParams,rowVersion,createTime,updateTime`。
+`ServerPlatformView`：`id,code,name,type,typeName,url,port,protocol,readWriteSync,heartbeat,description,enabled,accessStatus,runState,connectionCount,lastTestTime,lastTestSuccess,lastTestMessage,lastConnectedTime,diagnostics,certExpireTime,credentialRef,credentialConfigured,credentialMasked,connectionParams,networkParams,securityParams,rowVersion,createTime,updateTime`。
 `credentialValue` 仅写不读，绝不出现在响应/审计明文。
+
+**运行状态派生规则（列表/详情/status/options 统一）**：服务端平台是数据接收方，`runState/connectionCount/lastConnectedTime/diagnostics` 不读取也不回写
+`tb_server_platform` 中从未更新的运行列，而是由该服务端平台 `code` 绑定的客户端平台实例（`row_valid=1`，`tb_client_platform`）实时派生，
+逻辑由 `ServerPlatformRuntimeResolver` 统一提供，`/ops/overview` 的 `serverPlatforms[]` 复用同一规则：
+- **eligible（启用且合格实例）**：`enable=true` 且 `accessStatus` 为空或 `APPROVED`（忽略大小写）；`SUSPENDED`/`REVOKED`/停用等仅计入绑定总数，不参与在线/异常/最近连接计算。
+- `connectionCount` = eligible 中 `tb_client_platform_state.state=LOGGED_IN` 的实例数。
+- `runState`：eligible 为空 → `UNKNOWN`；任一 eligible `LOGGED_IN` → `ONLINE`；否则任一 eligible `state=FAILED`，或无 state 且（`lastTestSuccess=false` 或该实例最近一条登录历史 `loginResult=0`）→ `DISCONNECTED`；否则 → `OFFLINE`（等待连接/登录）。
+- `lastConnectedTime` = eligible 中 `state.connectedAt` 与 `client.lastConnectedTime` 所有非空值的最大值，无则 `null`。
+- `lastError`：优先非空 `state.lastError`，否则取 `loginResult=0` 的最近登录失败历史 `description`（按 `loginTime`/`id` 最大）；错误文本经 `SensitiveDataMasker.sanitizeText` 脱敏并截断 ≤200 字符，不泄露口令/token/密钥。
+- `diagnostics` 摘要包含稳定片段：`runState=<值>, 绑定实例数=<boundTotal>, 启用实例数=<eligibleCount>, 在线数=<onlineCount>, 异常数=<failedCount>, 最近错误=<脱敏 lastError 或 无>`；
+  eligible 为空时附 `未绑定启用客户端实例`，否则附 `最近连接时间=<ISO 或 无>`；存在 `lastTestMessage` 时附脱敏截断后的 `最近测试=<...>`。
+- 派生值仅在返回对象上覆盖（`create/update/list/detail/options/status` 返回值与 `OpsAppService.overview`），`update`/`testConnectivity` 仍只回写原有列（`lastTest*` 等），乐观锁与审计行为不变。
 
 ## 2. 客户端平台 `/client-platforms`
 | 方法 | 路径 | 权限点 | 说明 |
@@ -87,7 +99,7 @@
 - `/resend-tasks`：`targetIds` 为客户端平台实例 numeric id 字符串；`successCount` 仅统计协议有效确认 `ACKED`；无确认只记 `SENT/UNKNOWN`。
 - `/alarms/{id}`：报警前数据 `beforeData/beforeDataJson` 来自历史时间窗 `occurredTime-30s ~ occurredTime` 的 `rsms_message`（非最近一条 derivedJson）。
 - `/reports` 详情/新增/修改支持 `items` 数组：`itemCategory,itemType,itemCode,totalDataCount,errorDataCount,totalVehicleCount,errorVehicleCount,description`，写入 `rsms_inspection_report_item`；列表返回 `itemCount`，详情返回 `items`。
-- `/ops/overview`：新增 `serverPlatforms`、`vehicleSessions`；`platformConnectionStatus.platforms` 为客户端平台实例会话状态列表。
+- `/ops/overview`：新增 `serverPlatforms`、`vehicleSessions`；`platformConnectionStatus.platforms` 为客户端平台实例会话状态列表；`serverPlatforms[]` 的 `runState/connectionCount/lastConnectedTime/diagnostics` 与 `/server-platforms` 同源派生。
 - `/messages` messageType 取值沿用：`LOGIN/REALTIME/RESEND/LOGOUT/PLATFORM_LOGIN/PLATFORM_LOGOUT/HEARTBEAT/TIME_SYNC/ACTIVATION/ACTIVATION_ACK/KEY_EXCHANGE/QUERY/SETTING/CONTROL/CUSTOM/UNKNOWN`。
 
 ## 5. 错误码 `RsmsErrorCode`（610xxx）

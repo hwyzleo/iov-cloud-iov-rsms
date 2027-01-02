@@ -155,6 +155,7 @@ public final class RsmsWebAssembler {
         m.put("lastTestSuccess", p.getLastTestSuccess());
         m.put("lastTestMessage", p.getLastTestMessage());
         m.put("lastConnectedTime", p.getLastConnectedTime());
+        m.put("diagnostics", p.getDiagnostics());
         m.put("certExpireTime", p.getCertExpireTime());
         m.put("credentialRef", p.getCredentialRef());
         m.put("credentialConfigured", Boolean.TRUE.equals(p.getCredentialConfigured()));
