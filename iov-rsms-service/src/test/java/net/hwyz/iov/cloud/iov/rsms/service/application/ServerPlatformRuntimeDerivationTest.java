@@ -316,7 +316,36 @@ class ServerPlatformRuntimeDerivationTest {
     }
 
     @Test
-    @DisplayName("10) 脱敏文本保留可读错误信息、掩掉敏感赋值、截断不超过 200 字符")
+    @DisplayName("10) LOGGED_IN 忽略残留 state.lastError 与登录失败历史；混合在线+FAILED 仍取 FAILED 的 lastError")
+    void loggedInIgnoresStaleLastErrorAndFailedHistory() {
+        ClientPlatform online = client("C_ON", true, "APPROVED");
+        state(online.getId(), "LOGGED_IN", Instant.parse("2027-01-01T00:00:00Z"), "TCP 连接失败 password=OldSecret");
+        history(online.getId(), Instant.parse("2027-01-01T00:00:00Z"), 0, "旧登录失败 token=oldToken");
+
+        ServerPlatformRuntimeResolver.RuntimeSnapshot single = resolver.resolve(server);
+        assertEquals("ONLINE", single.runState());
+        assertEquals(1, single.connectionCount());
+        assertEquals(0, single.failedCount());
+        assertNull(single.lastError());
+        assertTrue(single.diagnostics().contains("最近错误=无"));
+        assertTrue(single.diagnostics().contains("异常数=0"));
+        assertFalse(single.diagnostics().contains("TCP 连接失败"));
+        assertFalse(single.diagnostics().contains("旧登录失败"));
+
+        ClientPlatform failed = client("C_FAIL", true, "APPROVED");
+        state(failed.getId(), "FAILED", null, "FAILED 实例真实错误");
+        ServerPlatformRuntimeResolver.RuntimeSnapshot mixed = resolver.resolve(server);
+        assertEquals("ONLINE", mixed.runState());
+        assertEquals(1, mixed.connectionCount());
+        assertEquals(1, mixed.failedCount());
+        assertEquals("FAILED 实例真实错误", mixed.lastError());
+        assertTrue(mixed.diagnostics().contains("最近错误=FAILED 实例真实错误"));
+        assertTrue(mixed.diagnostics().contains("异常数=1"));
+        assertFalse(mixed.diagnostics().contains("TCP 连接失败"));
+    }
+
+    @Test
+    @DisplayName("11) 脱敏文本保留可读错误信息、掩掉敏感赋值、截断不超过 200 字符")
     void sensitiveTextMaskingAndTruncation() {
         ClientPlatform c = client("C1", true, "APPROVED");
         String longError = "连接失败 password=Secret123 token=abc.def.ghi " + "x".repeat(260);

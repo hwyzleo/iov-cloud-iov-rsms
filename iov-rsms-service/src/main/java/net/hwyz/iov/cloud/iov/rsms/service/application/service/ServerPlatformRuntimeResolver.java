@@ -89,29 +89,29 @@ public class ServerPlatformRuntimeResolver {
                     ? null : statesByClientPlatformId.get(client.getId());
             boolean loggedIn = state != null && ClientPlatformStateEnum.LOGGED_IN.name()
                     .equalsIgnoreCase(state.getState());
-            if (loggedIn) {
-                onlineCount++;
-            }
-            boolean hasStateError = state != null && StringUtils.hasText(state.getLastError());
-            if (hasStateError) {
-                stateErrors.add(state.getLastError());
-            }
             boolean failed = false;
-            if (state != null) {
-                if (ClientPlatformStateEnum.FAILED.name().equalsIgnoreCase(state.getState())) {
+            if (loggedIn) {
+                // 在线实例不贡献最近错误：state.last_error 可能因 saved 未清空 null 字段而残留旧错误，登录失败历史也已过期
+                onlineCount++;
+            } else {
+                boolean hasStateError = state != null && StringUtils.hasText(state.getLastError());
+                if (hasStateError) {
+                    stateErrors.add(state.getLastError());
+                }
+                if (state != null && ClientPlatformStateEnum.FAILED.name().equalsIgnoreCase(state.getState())) {
                     failed = true;
                 }
-            }
-            if (state == null || !hasStateError) {
-                List<ClientPlatformLoginHistory> histories = historiesOf(client);
-                ClientPlatformLoginHistory latestFailed = latestFailed(histories);
-                if (latestFailed != null) {
-                    failedHistories.add(latestFailed);
-                }
-                if (state == null) {
-                    ClientPlatformLoginHistory latestHistory = latestHistories(histories);
-                    failed = Boolean.FALSE.equals(client.getLastTestSuccess())
-                            || (latestHistory != null && Integer.valueOf(0).equals(latestHistory.getLoginResult()));
+                if (state == null || !hasStateError) {
+                    List<ClientPlatformLoginHistory> histories = historiesOf(client);
+                    ClientPlatformLoginHistory latestFailed = latestFailed(histories);
+                    if (latestFailed != null) {
+                        failedHistories.add(latestFailed);
+                    }
+                    if (state == null) {
+                        ClientPlatformLoginHistory latestHistory = latestHistories(histories);
+                        failed = Boolean.FALSE.equals(client.getLastTestSuccess())
+                                || (latestHistory != null && Integer.valueOf(0).equals(latestHistory.getLoginResult()));
+                    }
                 }
             }
             if (failed) {
