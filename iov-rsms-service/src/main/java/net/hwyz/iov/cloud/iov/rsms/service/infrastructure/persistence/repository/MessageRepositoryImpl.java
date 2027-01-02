@@ -111,6 +111,25 @@ public class MessageRepositoryImpl implements MessageRepository {
     }
 
     @Override
+    public List<GbMessage> listMessagesByReportTimeRange(Instant from, Instant to) {
+        QueryWrapper<GbMessagePo> wrapper = new QueryWrapper<>();
+        wrapper.and(w -> {
+            w.nested(n -> {
+                if (from != null) n.ge("sampling_time", from);
+                if (to != null) n.le("sampling_time", to);
+            });
+            w.or();
+            w.nested(n -> {
+                n.isNull("sampling_time");
+                if (from != null) n.ge("receive_time", from);
+                if (to != null) n.le("receive_time", to);
+            });
+        });
+        wrapper.orderByAsc("id");
+        return messageMapper.selectList(wrapper).stream().map(this::toDomain).collect(Collectors.toList());
+    }
+
+    @Override
     public List<GbMessage> listByVinAndTypesAndSamplingRange(String vin, Collection<String> types, Instant start,
                                                              Instant end) {
         QueryWrapper<GbMessagePo> wrapper = new QueryWrapper<>();
@@ -143,6 +162,16 @@ public class MessageRepositoryImpl implements MessageRepository {
     public List<MessageAnomaly> listAnomaliesByMessageId(String messageId) {
         return anomalyMapper.selectList(new QueryWrapper<MessageAnomalyPo>()
                         .eq("message_id", messageId).orderByAsc("create_time")).stream()
+                .map(po -> PoConverter.copy(po, MessageAnomaly::new)).collect(Collectors.toList());
+    }
+
+    @Override
+    public List<MessageAnomaly> listAnomaliesByMessageIds(Collection<String> messageIds) {
+        if (messageIds == null || messageIds.isEmpty()) {
+            return List.of();
+        }
+        return anomalyMapper.selectList(new QueryWrapper<MessageAnomalyPo>()
+                        .in("message_id", messageIds)).stream()
                 .map(po -> PoConverter.copy(po, MessageAnomaly::new)).collect(Collectors.toList());
     }
 

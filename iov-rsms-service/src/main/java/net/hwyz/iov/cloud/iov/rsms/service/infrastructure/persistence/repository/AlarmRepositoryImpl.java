@@ -165,6 +165,12 @@ public class AlarmRepositoryImpl implements AlarmRepository {
     }
 
     @Override
+    public List<MonitoringWindow> listAllWindows() {
+        return windowMapper.selectList(new QueryWrapper<>()).stream()
+                .map(po -> PoConverter.copy(po, MonitoringWindow::new)).collect(Collectors.toList());
+    }
+
+    @Override
     public void insertSample(MonitoringSample sample) {
         MonitoringSamplePo po = PoConverter.copy(sample, MonitoringSamplePo::new);
         if (po.getCreateTime() == null) po.setCreateTime(Instant.now());

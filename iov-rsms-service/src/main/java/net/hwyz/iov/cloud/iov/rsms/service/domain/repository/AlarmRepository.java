@@ -42,6 +42,9 @@ public interface AlarmRepository {
 
     List<MonitoringWindow> listWindowsByVin(String vin);
 
+    /** 查询全部监测窗口（只读，用于报告聚合；调用方按时间范围与 scope 过滤）。 */
+    List<MonitoringWindow> listAllWindows();
+
     void insertSample(MonitoringSample sample);
 
     List<MonitoringSample> listSamples(String windowId);

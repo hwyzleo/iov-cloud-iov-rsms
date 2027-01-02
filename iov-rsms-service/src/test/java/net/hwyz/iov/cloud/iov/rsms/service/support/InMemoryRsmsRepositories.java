@@ -151,7 +151,7 @@ public final class InMemoryRsmsRepositories {
         public List<VehicleAccess> listVehicles(VehicleQuery query) {
             return vehicles.values().stream().filter(v -> !Boolean.TRUE.equals(v.getDeleted()))
                     .filter(v -> has(v.getVin(), query.getVin()))
-                    .filter(v -> query.getModelCode() == null || query.getModelCode().equals(v.getModelCode()))
+                    .filter(v -> query.getModelCode() == null || (v.getModelCode() != null && query.getModelCode().equalsIgnoreCase(v.getModelCode())))
                     .filter(v -> query.getTerminalId() == null || query.getTerminalId().equals(v.getTerminalId()))
                     .filter(v -> query.getRegionCode() == null || query.getRegionCode().equals(v.getRegionCode()))
                     .filter(v -> query.getAccessStatus() == null || query.getAccessStatus().equalsIgnoreCase(v.getAccessStatus()))
@@ -346,6 +346,23 @@ public final class InMemoryRsmsRepositories {
         }
 
         @Override
+        public List<GbMessage> listMessagesByReportTimeRange(Instant from, Instant to) {
+            return messages.values().stream().filter(m -> {
+                if (m.getSamplingTime() != null) {
+                    return inRange(m.getSamplingTime(), from, to);
+                }
+                return m.getReceiveTime() != null && inRange(m.getReceiveTime(), from, to);
+            }).collect(Collectors.toList());
+        }
+
+        private boolean inRange(Instant value, Instant from, Instant to) {
+            if (value == null) return false;
+            if (from != null && value.isBefore(from)) return false;
+            if (to != null && value.isAfter(to)) return false;
+            return true;
+        }
+
+        @Override
         public List<GbMessage> listByVinAndTypesAndSamplingRange(String vin, Collection<String> types, Instant start,
                                                                  Instant end) {
             return messages.values().stream().filter(m -> Objects.equals(vin, m.getVin()))
@@ -371,6 +388,13 @@ public final class InMemoryRsmsRepositories {
         @Override
         public List<MessageAnomaly> listAnomaliesByMessageId(String messageId) {
             return anomalies.stream().filter(a -> messageId != null && messageId.equals(a.getMessageId()))
+                    .collect(Collectors.toList());
+        }
+
+        @Override
+        public List<MessageAnomaly> listAnomaliesByMessageIds(Collection<String> messageIds) {
+            if (messageIds == null || messageIds.isEmpty()) return List.of();
+            return anomalies.stream().filter(a -> a.getMessageId() != null && messageIds.contains(a.getMessageId()))
                     .collect(Collectors.toList());
         }
 
@@ -548,13 +572,13 @@ public final class InMemoryRsmsRepositories {
 
         @Override
         public List<AlarmEvent> listAlarms(AlarmQuery query) {
-            return alarms.stream().filter(a -> query.getVin() == null || query.getVin().equals(a.getVin()))
+            return alarms.stream().filter(a -> query.getVin() == null || (a.getVin() != null && query.getVin().equalsIgnoreCase(a.getVin())))
                     .filter(a -> query.getLevel() == null || query.getLevel().equals(a.getLevel()))
                     .filter(a -> query.getAlarmType() == null || query.getAlarmType().equalsIgnoreCase(a.getAlarmType()))
                     .filter(a -> query.getDeliveryStatus() == null || query.getDeliveryStatus().equalsIgnoreCase(a.getDeliveryStatus()))
                     .filter(a -> query.getHandled() == null || query.getHandled().equals(a.getHandled()))
-                    .filter(a -> query.getOccurStart() == null || !a.getOccurredTime().isBefore(query.getOccurStart()))
-                    .filter(a -> query.getOccurEnd() == null || !a.getOccurredTime().isAfter(query.getOccurEnd()))
+                    .filter(a -> query.getOccurStart() == null || (a.getOccurredTime() != null && !a.getOccurredTime().isBefore(query.getOccurStart())))
+                    .filter(a -> query.getOccurEnd() == null || (a.getOccurredTime() != null && !a.getOccurredTime().isAfter(query.getOccurEnd())))
                     .collect(Collectors.toList());
         }
 
@@ -599,6 +623,11 @@ public final class InMemoryRsmsRepositories {
         @Override
         public List<MonitoringWindow> listWindowsByVin(String vin) {
             return windows.stream().filter(w -> vin.equals(w.getVin())).collect(Collectors.toList());
+        }
+
+        @Override
+        public List<MonitoringWindow> listAllWindows() {
+            return new ArrayList<>(windows);
         }
 
         @Override
@@ -954,6 +983,15 @@ public final class InMemoryRsmsRepositories {
         @Override
         public List<ClientPlatformLoginHistory> listByClientPlatformId(Long clientPlatformId) {
             return histories.stream().filter(h -> Objects.equals(clientPlatformId, h.getClientPlatformId()))
+                    .collect(Collectors.toList());
+        }
+
+        @Override
+        public List<ClientPlatformLoginHistory> listByLoginTimeRange(Instant from, Instant to) {
+            return histories.stream().filter(h -> !Boolean.FALSE.equals(h.getRowValid()))
+                    .filter(h -> h.getLoginTime() != null)
+                    .filter(h -> from == null || !h.getLoginTime().isBefore(from))
+                    .filter(h -> to == null || !h.getLoginTime().isAfter(to))
                     .collect(Collectors.toList());
         }
 

@@ -59,6 +59,17 @@ public class ClientPlatformLoginHistoryRepositoryImpl implements ClientPlatformL
     }
 
     @Override
+    public List<ClientPlatformLoginHistory> listByLoginTimeRange(Instant from, Instant to) {
+        QueryWrapper<ClientPlatformLoginHistoryPo> wrapper = new QueryWrapper<>();
+        wrapper.eq("row_valid", 1);
+        if (from != null) wrapper.ge("login_time", from);
+        if (to != null) wrapper.le("login_time", to);
+        wrapper.orderByAsc("login_time").orderByAsc("id");
+        return mapper.selectList(wrapper).stream()
+                .map(po -> PoConverter.copy(po, ClientPlatformLoginHistory::new)).collect(Collectors.toList());
+    }
+
+    @Override
     public Optional<ClientPlatformLoginHistory> findLatestByClientPlatformId(Long clientPlatformId) {
         return Optional.ofNullable(mapper.selectOne(new QueryWrapper<ClientPlatformLoginHistoryPo>()
                         .eq("client_platform_id", clientPlatformId).eq("row_valid", 1)

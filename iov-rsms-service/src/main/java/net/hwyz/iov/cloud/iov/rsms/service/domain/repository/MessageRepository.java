@@ -28,6 +28,11 @@ public interface MessageRepository {
 
     List<GbMessage> listByVinAndSamplingRange(String vin, Instant start, Instant end);
 
+    /**
+     * 按报告时间范围查询消息（只读）：采样时间落入范围，或采样时间为空时接收时间落入范围（含端点）。
+     */
+    List<GbMessage> listMessagesByReportTimeRange(Instant from, Instant to);
+
     List<GbMessage> listByVinAndTypesAndSamplingRange(String vin, Collection<String> types, Instant start, Instant end);
 
     List<GbMessage> listByIds(List<String> messageIds);
@@ -35,6 +40,11 @@ public interface MessageRepository {
     void insertAnomaly(MessageAnomaly anomaly);
 
     List<MessageAnomaly> listAnomaliesByMessageId(String messageId);
+
+    /**
+     * 按消息 ID 批量查询异常（一次查询，用于报告聚合，不输出原始明细）。
+     */
+    List<MessageAnomaly> listAnomaliesByMessageIds(Collection<String> messageIds);
 
     long countAnomalies();
 

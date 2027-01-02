@@ -108,6 +108,28 @@
   - `/alarms/{id}` 详情额外返回：`beforeData/afterData/beforeDataJson/afterDataJson`（前数据来自历史时间窗 `occurredTime-30s ~ occurredTime` 的 `rsms_message`，非最近一条 derivedJson）、`relatedMessages`、`handlingRecords/handlings`、`monitoringWindows`、`deliveries`（完整投递字段，含 `acked/ackCode/errorCode/errorMessage/sentTime/ackTime` 等，与 `targets` 基于同一批投递装配）。
   - `/alarms/{id}` 与 `/alarms/{id}/action/handle` 的路径参数 `id` 支持业务 `alarmId`（如 `ALM...`）或数据库数字 `id`（如 `8`）；响应与处理记录/审计统一使用业务 `alarmId`。`handle` 响应为更新后的详情视图，`handled/handledTime` 更新但原始报警事实与监管回执字段保持不变。
 - `/reports` 详情/新增/修改支持 `items` 数组：`itemCategory,itemType,itemCode,totalDataCount,errorDataCount,totalVehicleCount,errorVehicleCount,description`，写入 `rsms_inspection_report_item`；列表返回 `itemCount`，详情返回 `items`。
+- `/reports/generate`（IOV-RSMS CR-006，从已有数据生成报告）：
+  - `POST /api/mpt/rsms/v1/reports/generate`，权限复用 `iov:rsms:report:add`（不新增权限/菜单/DDL）。
+  - 入参 `ReportGenerateCommand`：`vin?`、`modelCode?`、`protocolVersion?`、`timeRange?{from,to}`、`includeSimulator?`（默认 `true`）、`standardVersion?`（默认 `GB/T 32960.4-2025`）。`from/to` 支持 ISO-8601 或毫秒时间戳，含端点；`timeRange` 缺失时默认 `end=now`、`start=end-7天`；非法时间或 `from>to` 返回 HTTP 400 `610001`。`vin/modelCode/protocolVersion` 先 trim；`vin` 比较忽略大小写且精确匹配（非 `like`），`scope.vin` 保存 trim 后原样值。
+  - 出参：`{reportId, result, summary}`；`summary` 含 `reportId,result,standardVersion,testObject,messageCount,anomalyCount,alarmCount,deliveryCount,caseStatus{PASS,PARTIAL,INSUFFICIENT},simulatorAvailable,simulatorMessage,generatedAt`；明细复用 `GET /reports/{id}`。
+  - 聚合口径（全部只读，不修改/删除原始业务数据）：
+    - 数据质量：消息按 `(sampling_time 落入范围) OR (sampling_time IS NULL AND receive_time 落入范围)` 查询，再按 `vin`/`modelCode`（`VehicleRepository.listVehicles` 解析车型 VIN 集合并与 vin 求交集；车型无车辆则消息为空）/`protocolVersion` 过滤；统计消息总数、按消息类型/协议版本/校验状态分布、VALID/WARNING/INVALID 占比、乱序/迟到/重复数；异常按范围内消息 ID 一次批量查询，按 `anomalyType/fieldName` 聚合 Top20（不输出原始明细/报文），统计异常数、异常值帧（distinct messageId）、异常车辆；空值/无效值率基于异常类型保守估算并标注 `rateBasis=ANOMALY_TYPE`。
+    - 平台联调/转发：登录历史按 `login_time` 范围统计成功(`loginResult=1`)/失败(`loginResult=0`)；客户端平台状态快照统计当前在线(`LOGGED_IN`)数；范围内消息 ID 一次批量查询投递（消息为空不查），统计 `PENDING/SENDING/SENT/ACKED/REJECTED/FAILED/UNKNOWN` 分布、ACK 率、失败/拒绝数；补报任务取 `listAllTasks()` 后按 `createdAt/startTime/createTime` 任一落入范围（全空纳入）及 scope VIN 过滤，统计任务数、总/成功/失败/已发送/超期不可补数、成功率。
+    - 监管事件覆盖：报警按 `occurred_time` 范围与 scope VIN 查询，统计报警总数、3/4 级报警数、已确认数（`ackStatus=ACKED` 或 `deliveryStatus=ACKED`）、前后数据均非空覆盖数、未确认/缺前后数据数；监测窗口取 `listAllWindows()` 后过滤与 `[from,to]` 有交集（`startTime<=to` 且 `endTime` 为空或 `>=from`）及 scope VIN，统计窗口数、kind 分布、required/actual 采样合计、coverage 满足数/覆盖率；0x03 补发数 = 范围内 `messageType=RESEND` 消息数。
+    - 模拟器自验证（`includeSimulator=true` 时）：经既有 `SimulatorGateway` 调用 `/stats` 与 `/frames`（带 `vin?/startTime/endTime/pageSize=5`）；离线/404/4xx/非法/异常均不阻塞，`evidence.simulator={included:true,available:false,message:"模拟器数据未获取"}`；在线有数据仅保留安全统计摘要（不输出 token/原始报文/敏感字段）；`includeSimulator=false` 时 `evidence.simulator={included:false,available:false,message:"未启用模拟平台自验证"}` 且不产生模拟器 case/item。
+  - 一致性 cases（写入 `cases` JSON 与 item，`itemCategory=CONSISTENCY,itemType=CASE,itemCode=<caseCode>`）：
+    - `VEHICLE_LOGIN_LOGOUT`：LOGIN>0 且 LOGOUT>0→PASS；任一>0→PARTIAL；均 0→INSUFFICIENT。
+    - `REALTIME_REPORT`：REALTIME>0 且 invalid=0 且异常帧=0→PASS；REALTIME>0→PARTIAL；0→INSUFFICIENT。
+    - `DATA_RESEND`：RESEND>0 且 RESEND invalid=0 且无失败/未完成补报任务→PASS；RESEND>0 或补报任务>0→PARTIAL；均 0→INSUFFICIENT。
+    - `FAULT_ALARM`：3/4 级报警>0 且 3/4 级前后数据覆盖数==3/4 级报警数→PASS；>0 否则→PARTIAL；0→INSUFFICIENT。
+    - `ALARM_RESEND`：报警>0 且已确认数==报警数→PASS；>0 否则→PARTIAL；0→INSUFFICIENT。
+    - `POWER_DOWN_MONITORING`：窗口>0 且全部有效覆盖满足（`coverageSatisfied=true` 且 actual>=required 若两者非空）→PASS；>0 否则→PARTIAL；0→INSUFFICIENT。
+    - `PLATFORM_LOGIN_LOGOUT`：成功>0 且失败=0→PASS；成功>0→PARTIAL；成功=0→INSUFFICIENT。
+    - `PLATFORM_FORWARD`：投递>0 且全部 ACKED→PASS；投递>0 否则→PARTIAL；0→INSUFFICIENT。
+    - `SIMULATOR_SELF_CHECK`（仅 `includeSimulator=true`）：不可用/无数据→INSUFFICIENT（`message`/description 含「模拟器数据未获取」）；在线有数据且 invalid=0 且 warning=0→PASS；在线有数据否则→PARTIAL。
+  - 报告 `result`：任一 case `INSUFFICIENT`→`PENDING`；否则任一 case `PARTIAL` 或存在 INVALID/WARNING 消息、异常帧/异常、乱序/迟到/重复、失败/拒绝投递、失败登录、失败/未完成补报任务、模拟器 warning/invalid→`PARTIAL`；否则全部 PASS 且无异常→`PASS`。无数据范围仍生成报告：适用 cases 全部 `INSUFFICIENT`、`result=PENDING`、items 计数为 0 并标注证据不足，不伪造。
+  - 落库字段：`standardVersion` 入参 trim 或默认值；`testObject` 优先 vin，其次 `"车型 "+modelCode`，否则 `"全部车辆"`；`modelCode` 入参或 vin 对应车辆 `modelCode`；`reportType` 恒 `INTERNAL`；`reportFile=null`；`environment/cases/evidence/defects` 均为合法 JSON 字符串（defects 为 `{code,message,caseCode?}` 数组）；items 覆盖 `DATA_QUALITY(MESSAGE_TOTAL/FIELD_ANOMALY/ORDERING)`、`PLATFORM_JOINT(FORWARD_DELIVERY/PLATFORM_LOGIN/RESEND_TASK)`、`ALARM_MONITOR(ALARM_EVENT/MONITORING)`、`SIMULATOR(SELF_CHECK)`、`CONSISTENCY(CASE)`。
+  - 审计：写入报告与 items 后记录 `REPORT_GENERATE`（`objectType=REPORT`、`objectId=reportId`、`afterValue` 含 `reportId/result/scope/params(vin,modelCode,protocolVersion,includeSimulator,timeRange)/messageCount/anomalyCount/itemCount`，不含敏感字段）。
 - `/ops/overview`：新增 `serverPlatforms`、`vehicleSessions`；`platformConnectionStatus.platforms` 为客户端平台实例会话状态列表；`serverPlatforms[]` 的 `runState/connectionCount/lastConnectedTime/diagnostics` 与 `/server-platforms` 同源派生。
 - `/messages` messageType 取值沿用：`LOGIN/REALTIME/RESEND/LOGOUT/PLATFORM_LOGIN/PLATFORM_LOGOUT/HEARTBEAT/TIME_SYNC/ACTIVATION/ACTIVATION_ACK/KEY_EXCHANGE/QUERY/SETTING/CONTROL/CUSTOM/UNKNOWN`。
 
